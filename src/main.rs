@@ -18,6 +18,7 @@ mod floor;
 mod deathcam;
 mod director;
 mod fight;
+mod flat;
 mod forts;
 mod fu;
 mod gamepad;
@@ -133,6 +134,7 @@ fn main() {
         .add_plugins((viewmodel::Plugin, deathcam::Plugin, forts::Plugin, arena::splatter::Plugin, whip::Plugin))
         .add_plugins(touch::Plugin)
         .add_plugins(gamepad::Plugin)
+        .add_plugins(flat::Plugin)
         .add_plugins(bake::Plugin)
         .add_plugins(kungfu::Plugin)
         .add_plugins(tags::Plugin)

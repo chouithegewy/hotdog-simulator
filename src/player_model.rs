@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use std::f32::consts::{PI, TAU};
 
 pub mod bend;
+mod blocks;
 pub mod stim;
 
 #[derive(Resource, Clone)]
@@ -16,9 +17,9 @@ pub struct PlayerModels {
     eye: Handle<Mesh>,
     limb: Handle<Mesh>,
     badge: Handle<Mesh>,
-    /// Whether those meshes are the detailed set now (`refine`), and whether the device may have it (not a CPU
+    /// Which set those meshes are now (`refine`), and whether the device may have the detailed one (not a CPU
     /// renderer).
-    detailed: bool,
+    make: Make,
     device_detailed: bool,
     /// The weapons (seven guns; full hands hold none), shared by every hand and by the first-person view.
     pub weapons: crate::weapons::Kit,
@@ -885,9 +886,28 @@ impl PlayerModels {
         }
     }
 }
-/// The meshes of a hotdog's body and face, as finely made as `detailed` says: the detailed set for a GPU at the higher
-/// levels, the lean set (about a quarter of the triangles) for a CPU renderer and for the Low and Lowest levels
-/// (`quality::Detail::lean`).
+/// How a hotdog's body and face are made: the detailed set for a GPU at the higher levels, the lean set (about a
+/// quarter of the triangles) for a CPU renderer and for the Low and Lowest levels (`quality::Detail::lean`), and at the
+/// Blocks level a few boxes (`quality::Detail::blocks`, blocks.rs).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Make {
+    Fine,
+    Lean,
+    Blocks,
+}
+impl Make {
+    /// What a graphics level asks for.
+    pub fn of(detail: &crate::quality::Detail) -> Make {
+        if detail.blocks {
+            Make::Blocks
+        } else if detail.lean {
+            Make::Lean
+        } else {
+            Make::Fine
+        }
+    }
+}
+/// The meshes of a hotdog's body and face, made as `Make` says.
 struct Bodies {
     skin: Mesh,
     bun: Mesh,
@@ -900,7 +920,11 @@ struct Bodies {
     brows: [Mesh; 2],
     cheeks: [Mesh; 2],
 }
-fn bodies(detailed: bool) -> Bodies {
+fn bodies(make: Make) -> Bodies {
+    if make == Make::Blocks {
+        return blocks::bodies();
+    }
+    let detailed = make == Make::Fine;
     let level = |high, low| if detailed { high } else { low };
     let skin = surface(
         level(128, 64),
@@ -971,16 +995,20 @@ fn bodies(detailed: bool) -> Bodies {
     }
 }
 impl PlayerModels {
-    /// Remakes the bodies' meshes in place, as finely as `detailed` says but never finer than the device was given (a
-    /// CPU renderer always has the lean set): every hotdog shares them, so every hotdog changes at once. Returns
-    /// whether anything changed.
-    pub fn refine(&mut self, meshes: &mut Assets<Mesh>, detailed: bool) -> bool {
-        let detailed = detailed && self.device_detailed;
-        if detailed == self.detailed {
+    /// The set this device has when `make` is asked for: never finer than it was given (a CPU renderer always has the
+    /// lean set where the detailed one is asked for).
+    fn within(&self, make: Make) -> Make {
+        if make == Make::Fine && !self.device_detailed { Make::Lean } else { make }
+    }
+    /// Remakes the bodies' meshes in place, as `make` says but never finer than the device was given: every hotdog
+    /// shares them, so every hotdog changes at once. Returns whether anything changed.
+    pub fn refine(&mut self, meshes: &mut Assets<Mesh>, make: Make) -> bool {
+        let make = self.within(make);
+        if make == self.make {
             return false;
         }
-        self.detailed = detailed;
-        let made = bodies(detailed);
+        self.make = make;
+        let made = bodies(make);
         for (handle, mesh) in [
             (&self.skin, made.skin),
             (&self.bun, made.bun),
@@ -1001,10 +1029,14 @@ impl PlayerModels {
     }
     /// Whether the bodies are the detailed set.
     pub fn detailed(&self) -> bool {
-        self.detailed
+        self.make == Make::Fine
+    }
+    /// Which set the bodies are.
+    pub fn make(&self) -> Make {
+        self.make
     }
 }
-/// Keeps the hotdogs' meshes as fine as the graphics level says (`quality::Detail::lean`).
+/// Keeps the hotdogs' meshes as the graphics level says (`quality::Detail::lean` and `blocks`).
 pub fn follow_detail(
     detail: Option<Res<crate::quality::Detail>>,
     models: Option<ResMut<PlayerModels>>,
@@ -1013,8 +1045,9 @@ pub fn follow_detail(
     let (Some(detail), Some(mut models)) = (detail, models) else {
         return;
     };
-    if models.detailed != (!detail.lean && models.device_detailed) {
-        models.refine(&mut meshes, !detail.lean);
+    let make = Make::of(&detail);
+    if models.make != models.within(make) {
+        models.refine(&mut meshes, make);
     }
 }
 impl PlayerModels {
@@ -1024,7 +1057,8 @@ impl PlayerModels {
         server: &AssetServer,
         detailed: bool,
     ) -> Self {
-        let made = bodies(detailed);
+        let make = if detailed { Make::Fine } else { Make::Lean };
+        let made = bodies(make);
         let colors = kitchen_sim::feast::COLORS
             .iter()
             .map(|c| {
@@ -1045,7 +1079,7 @@ impl PlayerModels {
             eye: meshes.add(made.eye),
             limb: meshes.add(made.limb),
             badge: meshes.add(made.badge),
-            detailed,
+            make,
             device_detailed: detailed,
             skin_material: food_material(server, mats, "sausage", 0.48),
             bread: food_material(server, mats, "crust", 0.85),
@@ -2104,7 +2138,7 @@ mod tests {
         let detailed = drawn(world, root);
         let skin = world.resource::<Assets<Mesh>>().get(&models.skin).unwrap().count_vertices();
         // Low and Lowest (`quality::Detail::lean`): the same entities, the same mesh handles, remade leaner.
-        assert!(world.resource_scope(|_, mut meshes: Mut<Assets<Mesh>>| models.refine(&mut meshes, false)));
+        assert!(world.resource_scope(|_, mut meshes: Mut<Assets<Mesh>>| models.refine(&mut meshes, Make::Lean)));
         let lean = drawn(world, root);
         println!("a hotdog: {detailed} triangles detailed, {lean} lean");
         assert!(lean * 3 <= detailed, "{lean} lean against {detailed} detailed");
@@ -2112,15 +2146,28 @@ mod tests {
         assert!(detailed >= 40_000, "High's look is the detailed set: {detailed}");
         assert!(world.resource::<Assets<Mesh>>().get(&models.skin).unwrap().count_vertices() < skin / 3);
         // And back, exactly as it was.
-        assert!(world.resource_scope(|_, mut meshes: Mut<Assets<Mesh>>| models.refine(&mut meshes, true)));
+        assert!(world.resource_scope(|_, mut meshes: Mut<Assets<Mesh>>| models.refine(&mut meshes, Make::Fine)));
         assert_eq!(drawn(world, root), detailed);
-        assert!(!world.resource_scope(|_, mut meshes: Mut<Assets<Mesh>>| models.refine(&mut meshes, true)), "nothing to do");
+        assert!(!world.resource_scope(|_, mut meshes: Mut<Assets<Mesh>>| models.refine(&mut meshes, Make::Fine)), "nothing to do");
+        // The Blocks level (`quality::Detail::blocks`): the same entities again, each a box or a few.
+        assert!(world.resource_scope(|_, mut meshes: Mut<Assets<Mesh>>| models.refine(&mut meshes, Make::Blocks)));
+        let blocks = drawn(world, root);
+        println!("a hotdog: {blocks} triangles in blocks");
+        assert_eq!(models.make(), Make::Blocks);
+        assert!(blocks < lean, "{blocks} in blocks against {lean} lean");
+        assert!(world.resource::<Assets<Mesh>>().get(&models.skin).unwrap().count_vertices() <= 200);
+        assert!(world.resource_scope(|_, mut meshes: Mut<Assets<Mesh>>| models.refine(&mut meshes, Make::Fine)));
+        assert_eq!(drawn(world, root), detailed);
         // A CPU renderer's models are lean whatever the level asks.
         let mut software = world.resource_scope(|world, mut meshes: Mut<Assets<Mesh>>| {
             world.resource_scope(|_, mut materials: Mut<Assets<StandardMaterial>>| PlayerModels::new(&mut meshes, &mut materials, &server, false))
         });
-        assert!(!world.resource_scope(|_, mut meshes: Mut<Assets<Mesh>>| software.refine(&mut meshes, true)));
+        assert!(!world.resource_scope(|_, mut meshes: Mut<Assets<Mesh>>| software.refine(&mut meshes, Make::Fine)));
         assert!(!software.detailed());
+        // It has the blocks when they are asked for, and its lean set back after them.
+        assert!(world.resource_scope(|_, mut meshes: Mut<Assets<Mesh>>| software.refine(&mut meshes, Make::Blocks)));
+        assert!(world.resource_scope(|_, mut meshes: Mut<Assets<Mesh>>| software.refine(&mut meshes, Make::Fine)));
+        assert_eq!(software.make(), Make::Lean);
     }
     /// A part hung on a hotdog's body: its mesh and material, its points in the hotdog's own frame (the body at rest),
     /// and whether it shows.

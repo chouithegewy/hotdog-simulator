@@ -259,7 +259,7 @@ mod tests {
         assert_eq!(bent.len(), 3);
         assert!(parts.iter().all(|e| world.get::<Unbent>(*e).is_some() && world.get::<MeshMaterial3d<StandardMaterial>>(*e).is_none()));
         // Low and Lowest: the same parts, their meshes remade lean in place; the nod as before.
-        assert!(world.resource_scope(|_, mut meshes: Mut<Assets<Mesh>>| models.refine(&mut meshes, false)));
+        assert!(world.resource_scope(|_, mut meshes: Mut<Assets<Mesh>>| models.refine(&mut meshes, crate::player_model::Make::Lean)));
         let root = roots[1];
         seen(world, root, true);
         for k in 0..30 {

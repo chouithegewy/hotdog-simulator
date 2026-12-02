@@ -122,7 +122,7 @@ impl Plan {
             Level::High => Plan { bursts: 4, flashes: 2, mist: 14, globs: 48, big: 12, chunks: 20, drops: 24, splats: 22, per_area: 140., landing: 20, smears: 4, props: 4, lens: 10, light: true, fine: true },
             Level::Medium => Plan { bursts: 3, flashes: 2, mist: 10, globs: 34, big: 9, chunks: 14, drops: 14, splats: 16, per_area: 110., landing: 14, smears: 3, props: 3, lens: 8, light: false, fine: true },
             Level::Low => Plan { bursts: 2, flashes: 1, mist: 5, globs: 14, big: 5, chunks: 7, drops: 6, splats: 10, per_area: 70., landing: 6, smears: 2, props: 2, lens: 5, light: false, fine: false },
-            Level::Lowest => Plan { bursts: 2, flashes: 1, mist: 3, globs: 8, big: 3, chunks: 4, drops: 0, splats: 6, per_area: 50., landing: 3, smears: 1, props: 1, lens: 3, light: false, fine: false },
+            Level::Lowest | Level::Blocks => Plan { bursts: 2, flashes: 1, mist: 3, globs: 8, big: 3, chunks: 4, drops: 0, splats: 6, per_area: 50., landing: 3, smears: 1, props: 1, lens: 3, light: false, fine: false },
         }
     }
     /// The entities one burst draws at most: its flashes, the ring, the ball, the mist, the globs, chunks and drops.

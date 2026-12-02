@@ -43,6 +43,8 @@ struct Away(Visibility);
 pub struct Bakery {
     meshes: Vec<Handle<Mesh>>,
     on: bool,
+    /// Whether what is baked has its sides shaded (flat colour).
+    flat: bool,
     /// The parts and the baked meshes they went into, for the checks and `?check`.
     pub parts: usize,
     pub baked: usize,
@@ -81,9 +83,11 @@ fn follow(
     mut gone: RemovedComponents<Still>,
     baked: Query<Entity, With<Baked>>,
 ) {
-    let want = detail.is_some_and(|d| d.lean);
+    let want = detail.as_ref().is_some_and(|d| d.lean);
+    // Flat colour (`quality::Detail::flat`): nothing lights the scenery, so each side's shade is baked into it.
+    let flat = want && detail.is_some_and(|d| d.flat);
     let moved = !changed.is_empty() || gone.read().count() > 0;
-    if want == bakery.on && !(want && moved) {
+    if want == bakery.on && flat == bakery.flat && !(want && moved) {
         return;
     }
     // Take down what is baked, and show the parts again.
@@ -98,7 +102,7 @@ fn follow(
             commands.entity(entity).try_insert(*was).try_remove::<Away>();
         }
     }
-    (bakery.on, bakery.parts, bakery.baked) = (want, 0, 0);
+    (bakery.on, bakery.flat, bakery.parts, bakery.baked) = (want, flat, 0, 0);
     if !want {
         return;
     }
@@ -136,10 +140,13 @@ fn follow(
             None => groups.push((key, material.0.clone(), placed, vec![entity])),
         }
     }
-    for (key, material, mesh, parts) in groups {
-        // A part alone is drawn as it is.
-        if parts.len() < 2 {
+    for (key, material, mut mesh, parts) in groups {
+        // A part alone is drawn as it is, unless its sides are to be shaded.
+        if parts.len() < 2 && !flat {
             continue;
+        }
+        if flat {
+            shade(&mut mesh);
         }
         let handle = meshes.add(mesh);
         let mut baked = commands.spawn((
@@ -170,6 +177,32 @@ fn follow(
     if bakery.baked > 0 {
         info!("Baked {} still parts into {} meshes", bakery.parts, bakery.baked);
     }
+}
+
+/// How bright a side facing `normal` is drawn in flat colour: the top as it is, the sides darker (those across the
+/// room more than those along it), the underside darkest. A fixed light from above, in the mesh's own colours.
+pub fn shade_of(normal: Vec3) -> f32 {
+    let n = normal.normalize_or(Vec3::Y);
+    let up = if n.y > 0. { 1. } else { 0.4 };
+    n.x * n.x * 0.55 + n.z * n.z * 0.75 + n.y * n.y * up
+}
+
+/// Shades a mesh's sides in its own colours ([`shade_of`]).
+fn shade(mesh: &mut Mesh) {
+    use bevy::mesh::VertexAttributeValues::{Float32x3, Float32x4};
+    let Some(Float32x3(normals)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL) else { return };
+    let shades: Vec<f32> = normals.iter().map(|n| shade_of(Vec3::from_array(*n))).collect();
+    let mut colors = match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
+        Some(Float32x4(colors)) if colors.len() == shades.len() => colors.clone(),
+        Some(_) => return,
+        None => vec![[1.; 4]; shades.len()],
+    };
+    for (color, shade) in colors.iter_mut().zip(shades) {
+        for channel in &mut color[..3] {
+            *channel *= shade;
+        }
+    }
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
 }
 
 #[cfg(test)]
@@ -204,6 +237,49 @@ mod tests {
         // A moving part is never still.
         let moving = world.spawn((Mesh3d(cube), MeshMaterial3d(red), Transform::default())).id();
         (parts, moving)
+    }
+
+    /// Flat colour has no light to show a block's shape: the top keeps its colour, the sides are darker, the underside
+    /// darkest, in the baked mesh's own colours; a part alone is baked too, for its shade. Lowest takes the shade off.
+    #[test]
+    fn at_blocks_every_still_part_is_baked_with_its_sides_shaded() {
+        assert!(shade_of(Vec3::Y) == 1. && shade_of(Vec3::Z) < 1. && shade_of(Vec3::X) < shade_of(Vec3::Z) && shade_of(Vec3::NEG_Y) < shade_of(Vec3::X));
+        assert!((shade_of(Vec3::NEG_X) - shade_of(Vec3::X)).abs() < 1e-6);
+        let mut app = app();
+        scene(&mut app);
+        app.world_mut().insert_resource(Detail::of(Level::Blocks, Quality::Full));
+        app.update();
+        app.update();
+        let mut baked: Vec<usize> = app.world_mut().query::<&Baked>().iter(app.world()).map(|b| b.parts).collect();
+        baked.sort();
+        assert_eq!(baked, [1, 3]);
+        let shades = |app: &mut App| -> Vec<Vec<(f32, f32)>> {
+            let handles: Vec<Handle<Mesh>> = app.world_mut().query::<(&Mesh3d, &Baked)>().iter(app.world()).map(|(m, _)| m.0.clone()).collect();
+            let meshes = app.world().resource::<Assets<Mesh>>();
+            handles
+                .iter()
+                .map(|h| {
+                    let mesh = meshes.get(h).unwrap();
+                    let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).unwrap().as_float3().unwrap();
+                    match mesh.attribute(Mesh::ATTRIBUTE_COLOR) {
+                        Some(bevy::mesh::VertexAttributeValues::Float32x4(c)) => normals.iter().zip(c).map(|(n, c)| (n[1], c[0])).collect(),
+                        _ => vec![],
+                    }
+                })
+                .collect()
+        };
+        for mesh in shades(&mut app) {
+            assert!(!mesh.is_empty());
+            for (up, red) in mesh {
+                assert!((red - if up > 0.5 { 1. } else if up < -0.5 { 0.4 } else { red.clamp(0.55, 0.75) }).abs() < 1e-5, "{up} {red}");
+            }
+        }
+        app.world_mut().insert_resource(Detail::of(Level::Lowest, Quality::Full));
+        app.update();
+        app.update();
+        let baked: Vec<usize> = app.world_mut().query::<&Baked>().iter(app.world()).map(|b| b.parts).collect();
+        assert_eq!(baked, [3]);
+        assert!(shades(&mut app).iter().all(|mesh| mesh.is_empty()), "lit again: no shade in the colours");
     }
 
     #[test]

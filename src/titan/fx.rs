@@ -51,7 +51,7 @@ impl Budget {
             Level::High => Budget { steam: 56, dust: 28, rings: 5, cracks: 4, debris: 18, streaks: 12, rate: 26. },
             Level::Medium => Budget { steam: 40, dust: 20, rings: 4, cracks: 3, debris: 12, streaks: 10, rate: 20. },
             Level::Low => Budget { steam: 20, dust: 10, rings: 3, cracks: 2, debris: 6, streaks: 6, rate: 11. },
-            Level::Lowest => Budget { steam: 10, dust: 6, rings: 2, cracks: 1, debris: 4, streaks: 4, rate: 6. },
+            Level::Lowest | Level::Blocks => Budget { steam: 10, dust: 6, rings: 2, cracks: 1, debris: 4, streaks: 4, rate: 6. },
         }
     }
     /// The entities it makes at the most.

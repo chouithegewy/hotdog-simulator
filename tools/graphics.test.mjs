@@ -15,12 +15,12 @@ const checked=menu=>menu.items.filter(item=>item.checked).map(item=>item.value);
 
 test('each menu offers its choices, Auto first, with the names the game uses',()=>{
  assert.deepEqual(RENDERERS.map(([v])=>v),['auto','webgpu','webgl2']);
- assert.deepEqual(QUALITIES.map(([v])=>v),['auto','high','medium','low','lowest'],'src/quality.rs Choice::key');
+ assert.deepEqual(QUALITIES.map(([v])=>v),['auto','high','medium','low','lowest','blocks'],'src/quality.rs Choice::key');
  assert.deepEqual(SCALES.map(([v,t])=>[v,t]),[['auto','Auto'],['100','100%'],['90','90%'],['80','80%'],['70','70%'],['60','60%'],['50','50%']]);
  const m=menus(base);
  assert.deepEqual(Object.keys(m),['renderer','quality','scale']);
  assert.deepEqual(m.renderer.items.map(i=>i.text),['Auto','WebGPU','WebGL 2']);
- assert.deepEqual(m.quality.items.map(i=>i.text),['Auto','High','Medium','Low','Lowest']);
+ assert.deepEqual(m.quality.items.map(i=>i.text),['Auto','High','Medium','Low','Lowest','Blocks']);
  assert.deepEqual(m.scale.items.map(i=>i.text),['Auto','100%','90%','80%','70%','60%','50%']);
  // Nothing chosen: Auto in each, and nothing disabled or locked.
  for(const menu of Object.values(m)){assert.deepEqual(checked(menu),['auto'],menu.name);assert.equal(menu.locked,'');assert.ok(menu.items.every(i=>!i.disabled),menu.name)}
@@ -32,6 +32,7 @@ test('each menu offers its choices, Auto first, with the names the game uses',()
 test('the line shows what the game reports, and the menus mark what was chosen',()=>{
  assert.deepEqual(readLabel('Auto · Low · 70%'),{auto:true,level:'Low',percent:70});
  assert.deepEqual(readLabel('Lowest · 50% (?quality)'),{auto:false,level:'Lowest',percent:50});
+ assert.deepEqual(readLabel('Blocks · 50%'),{auto:false,level:'Blocks',percent:50});
  assert.equal(readLabel(''),null);assert.equal(readLabel('Ultra · 70%'),null);
  let m=menus({...base,running:'webgpu',label:'Auto · Low · 70%',quality:'auto',scale:'auto'});
  assert.deepEqual([m.renderer.text,m.quality.text,m.scale.text],['WebGPU','Auto · Low','70%']);
@@ -95,7 +96,7 @@ test('the address wins over the menus and locks them, saying why',()=>{
 test('the quality and the resolution names read as the game reads them',()=>{
  for(const [text,key] of [['auto','auto'],[' Auto ','auto'],['80','80'],['80%','80'],['0.8','80'],['100','100'],['1','100'],['50','50'],['25','25'],['20',null],['1%',null],['120',null],['-50',null],['NaN',null],['high',null],['',null]])
   assert.equal(scaleKey(text),key,`scale ${JSON.stringify(text)}`);
- for(const [text,key] of [['Low','low'],['full','high'],['lite','high'],['minimal','lowest'],['AUTO','auto'],['ultra',null],['',null]])
+ for(const [text,key] of [['Low','low'],['full','high'],['lite','high'],['minimal','lowest'],['potato','blocks'],['Blocky','blocks'],['blocks','blocks'],['AUTO','auto'],['ultra',null],['',null]])
   assert.equal(qualityKey(text),key,`quality ${JSON.stringify(text)}`);
 });
 

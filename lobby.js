@@ -376,7 +376,7 @@ export function start(server){
 /** The renderers: Auto (WebGPU where the browser has a working adapter, WebGL 2 elsewhere), or either build. */
 export const RENDERERS=[['auto','Auto'],['webgpu','WebGPU'],['webgl2','WebGL 2']];
 /** The quality levels, as src/quality.rs names them (`Choice::key`). */
-export const QUALITIES=[['auto','Auto'],['high','High'],['medium','Medium'],['low','Low'],['lowest','Lowest']];
+export const QUALITIES=[['auto','Auto'],['high','High'],['medium','Medium'],['low','Low'],['lowest','Lowest'],['blocks','Blocks']];
 /** The render resolution: Auto (the game's own scale) or a fixed share of the screen's pixels each way (`Resolution::key`). */
 export const SCALES=[['auto','Auto'],['100','100%'],['90','90%'],['80','80%'],['70','70%'],['60','60%'],['50','50%']];
 /** Where each choice is kept in local storage (the game reads hotdog-graphics and hotdog-scale when it starts, and writes them too). */
@@ -389,8 +389,8 @@ const BUILD_NAME={webgpu:'WebGPU',webgl2:'WebGL 2'};
 /** WebGPU is offered only to secure pages: the text index.html shows when ?webgpu asks for it on any other. */
 export const INSECURE='WebGPU is only available to pages opened over https:// or from localhost, and this page was opened over plain http from another machine.';
 
-/** A quality as the game reads it (`Forced::parse`, old names included: full and lite are High, minimal is Lowest), or null. */
-export function qualityKey(text){const t=String(text??'').trim().toLowerCase(),old={full:'high',lite:'high',minimal:'lowest'};
+/** A quality as the game reads it (`Forced::parse`, old names included: full and lite are High, minimal is Lowest; blocky and potato are Blocks), or null. */
+export function qualityKey(text){const t=String(text??'').trim().toLowerCase(),old={full:'high',lite:'high',minimal:'lowest',blocky:'blocks',potato:'blocks'};
  return old[t]??(QUALITIES.some(([value])=>value===t)?t:null)}
 /** A resolution as the game reads it (`Resolution::parse`): 'auto', a percentage as text ('80'), or null. `80`, `80%` and `0.8` are
  * all 80%; anything outside 25% to 100% is nothing. */
@@ -414,7 +414,7 @@ export function webgpuBlocked({secure,gpu,adapter}){
  return null}
 /** The game's report on the frame-rate line (src/quality.rs `Detail::label`: `Auto · Low · 70%`, `Low · 70% (?quality)`): {auto, level,
  * percent}, or null before it has said anything. */
-export function readLabel(text){const m=/^(Auto · )?(High|Medium|Low|Lowest) · (\d+)%/.exec(String(text??''));return m?{auto:!!m[1],level:m[2],percent:Number(m[3])}:null}
+export function readLabel(text){const m=/^(Auto · )?(High|Medium|Low|Lowest|Blocks) · (\d+)%/.exec(String(text??''));return m?{auto:!!m[1],level:m[2],percent:Number(m[3])}:null}
 
 /** The three menus as the line shows them. `env`: {search, saved: {renderer, quality, scale} as stored, running ('webgpu' or 'webgl2'),
  * secure, gpu, adapter, failed (webgpuFailed), quality and scale (what the game was last told or said: window.hotdogGraphicsChoice, window.hotdogScaleChoice),

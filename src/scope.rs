@@ -101,7 +101,7 @@ pub enum Path {
 pub fn path(level: Level) -> Path {
     match level {
         Level::High | Level::Medium => Path::Blur,
-        Level::Low | Level::Lowest => Path::Veil,
+        Level::Low | Level::Lowest | Level::Blocks => Path::Veil,
     }
 }
 
@@ -801,7 +801,7 @@ mod tests {
     /// round the ring under a lighter veil, and the reticle is lit brighter there for the bloom.
     #[test]
     fn each_quality_level_takes_its_own_path_round_the_lens() {
-        assert_eq!(Level::ALL.map(path), [Path::Blur, Path::Blur, Path::Veil, Path::Veil]);
+        assert_eq!(Level::ALL.map(path), [Path::Blur, Path::Blur, Path::Veil, Path::Veil, Path::Veil]);
         for level in Level::ALL {
             let mut app = app("");
             app.world_mut().insert_resource(crate::quality::Detail::of(level, crate::visuals::Quality::Full));

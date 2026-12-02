@@ -95,7 +95,7 @@ pub fn arcs(level: Level) -> usize {
         Level::High => ARCS,
         Level::Medium => 10,
         Level::Low => 6,
-        Level::Lowest => 4,
+        Level::Lowest | Level::Blocks => 4,
     }
 }
 /// Whether a stimmed hotdog lights the counter round it: not at Low and Lowest, which have few lights of their own.
@@ -108,7 +108,7 @@ pub fn sparks(level: Level) -> usize {
         Level::High => SPARKS,
         Level::Medium => 6,
         Level::Low => 4,
-        Level::Lowest => 3,
+        Level::Lowest | Level::Blocks => 3,
     }
 }
 
@@ -601,7 +601,7 @@ pub fn licks(level: Level, aspect: f32) -> Vec<(Vec2, f32, f32, f32)> {
         Level::High => (0.26, 4),
         Level::Medium => (0.32, 3),
         Level::Low => (0.42, 3),
-        Level::Lowest => (0.52, 2),
+        Level::Lowest | Level::Blocks => (0.52, 2),
     };
     let high = (crate::viewmodel::FOV * 0.5).tan();
     let wide = high * aspect.max(0.1);

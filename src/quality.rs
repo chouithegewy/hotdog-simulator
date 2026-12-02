@@ -2,7 +2,9 @@
 // Copyright (C) 2026 David Nunes-Childs
 //! Graphics that suit the device: a level chosen when the game starts, and adjusted while it plays.
 //!
-//! * **Levels.** Four, best first. [`Level::High`] is the look the build was made for (everything
+//! * **Levels.** Five, best first. The last, `Blocks`, is for the weakest machines and is a look of its own: hotdogs
+//!   built of blocks, everything in flat colour with no lighting, and in a browser big unsmoothed pixels. Only the
+//!   player picks it; Auto and the governor keep to the other four. [`Level::High`] is the look the build was made for (everything
 //!   natively and on WebGPU, the WebGL 2 set in WebGL 2); `Medium`, `Low` and `Lowest` give up, in
 //!   turn, the costs that buy least. Each is a [`Detail`]: the feature tier `visuals` dresses the scene
 //!   for, the shadow map, anti-aliasing, HDR and bloom, fog, reflections, the film-grain overlay, the
@@ -27,7 +29,7 @@
 //!   starts there.
 //! * **The player.** The quality menu on the page's frame-rate line (or F8) picks Auto or a level,
 //!   and the page keeps the choice. `?quality=` (`--quality` natively) wins over both: `auto`, `high`,
-//!   `medium`, `low`, `lowest`, and the old names `full` (High), `lite` (High with the WebGL 2 set)
+//!   `medium`, `low`, `lowest`, `blocks` (or `blocky`, `potato`), and the old names `full` (High), `lite` (High with the WebGL 2 set)
 //!   and `minimal` (Lowest).
 //! * **The resolution.** The line's resolution menu picks Auto (the scale above) or a fixed share of
 //!   the screen, 100% to 50% ([`Resolution`]), which holds whatever the level: under Auto quality the
@@ -50,17 +52,22 @@ pub fn best() -> Quality {
     }
 }
 
-/// The four levels a player can pick, best first.
+/// The five levels a player can pick, best first. The last, Blocks, is a look of its own for the weakest machines
+/// (hotdogs built of blocks, everything drawn in its own flat colour, big pixels): only the player picks it, and Auto
+/// keeps to the four above ([`Level::AUTO`]).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 pub enum Level {
     High,
     Medium,
     Low,
     Lowest,
+    Blocks,
 }
 
 impl Level {
-    pub const ALL: [Level; 4] = [Level::High, Level::Medium, Level::Low, Level::Lowest];
+    pub const ALL: [Level; 5] = [Level::High, Level::Medium, Level::Low, Level::Lowest, Level::Blocks];
+    /// The levels Auto moves between (the governor's ladder, a device's start).
+    pub const AUTO: [Level; 4] = [Level::High, Level::Medium, Level::Low, Level::Lowest];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -68,6 +75,7 @@ impl Level {
             Level::Medium => "Medium",
             Level::Low => "Low",
             Level::Lowest => "Lowest",
+            Level::Blocks => "Blocks",
         }
     }
 
@@ -77,6 +85,7 @@ impl Level {
             Level::Medium => "medium",
             Level::Low => "low",
             Level::Lowest => "lowest",
+            Level::Blocks => "blocks",
         }
     }
 
@@ -116,7 +125,8 @@ impl Choice {
             Choice::Fixed(Level::High) => Choice::Fixed(Level::Medium),
             Choice::Fixed(Level::Medium) => Choice::Fixed(Level::Low),
             Choice::Fixed(Level::Low) => Choice::Fixed(Level::Lowest),
-            Choice::Fixed(Level::Lowest) => Choice::Auto,
+            Choice::Fixed(Level::Lowest) => Choice::Fixed(Level::Blocks),
+            Choice::Fixed(Level::Blocks) => Choice::Auto,
         }
     }
 }
@@ -135,6 +145,7 @@ impl Forced {
             "full" => Some(Forced { choice: Choice::Fixed(Level::High), lite: false }),
             "lite" => Some(Forced { choice: Choice::Fixed(Level::High), lite: true }),
             "minimal" => Some(Forced { choice: Choice::Fixed(Level::Lowest), lite: false }),
+            "blocky" | "potato" => Some(Forced { choice: Choice::Fixed(Level::Blocks), lite: false }),
             other => Choice::parse(other).map(|choice| Forced { choice, lite: false }),
         }
     }
@@ -216,6 +227,11 @@ pub struct Detail {
     /// The kitchen's own lamps over the counter (the ceiling spot, the fill light) lit in a round, where the theme
     /// has turned them down to a glimmer (`visuals::tune_room_lights`).
     pub room_lamps: bool,
+    /// Hotdogs built of blocks: a few boxes each, a twentieth of the lean set's triangles (`player_model`).
+    pub blocks: bool,
+    /// Everything drawn in its own colour and texture, lit by nothing (`flat.rs`): the lit shading is most of what a
+    /// weak GPU pays for each pixel, whatever lights there are (measured on a Quest 2, `vr::headset`).
+    pub flat: bool,
 }
 
 impl Detail {
@@ -240,6 +256,8 @@ impl Detail {
             sharpen: false,
             fxaa: true,
             room_lamps: true,
+            blocks: false,
+            flat: false,
         };
         // Measured on an Arc B580 at 3840x2160 in WebGL 2 (README, Graphics): the theme's lamps, MSAA,
         // HDR with bloom and fog cost the most after the pixels themselves; reflections little (and
@@ -294,6 +312,29 @@ impl Detail {
                 sharpen: true,
                 ..high
             },
+            // Lowest, and less: no rays, nothing done to the finished picture (the big pixels are the look), block
+            // hotdogs, flat colour.
+            Level::Blocks => Detail {
+                tier: Quality::Minimal,
+                shadow_map: 0,
+                soft_shadows: false,
+                lamp_shadows: false,
+                msaa: false,
+                hdr: false,
+                fog: false,
+                reflections: false,
+                overlay: false,
+                rays: 0.,
+                plants: 0.,
+                lamps: 0,
+                room_lamps: false,
+                lean: true,
+                sharpen: false,
+                fxaa: false,
+                blocks: true,
+                flat: true,
+                ..high
+            },
         }
     }
 
@@ -317,6 +358,8 @@ fn densities(level: Level) -> (f32, f32) {
         Level::Medium => (1.25, 0.9),
         Level::Low => (1.0, 0.8),
         Level::Lowest => (1.0, FLOOR),
+        // Big pixels are the look (the page magnifies them unsmoothed, `index.html`): down to half the page's.
+        Level::Blocks => (1.0, LAST_RESORT),
     }
 }
 
@@ -336,6 +379,7 @@ fn cap(level: Level) -> Option<f32> {
         Level::Medium => Some(3.7),
         Level::Low => Some(2.1),
         Level::Lowest => Some(1.2),
+        Level::Blocks => Some(0.6),
     }
 }
 
@@ -394,7 +438,8 @@ pub fn first(level: Level, dpr: f32, scalable: bool, pixels: f32, budget: Option
     let Some(budget) = budget else { return Rung { level, scale: mine[0] } };
     let coarsest = *mine.last().unwrap();
     if scalable {
-        mine.extend(SCALES.into_iter().filter(|s| *s < coarsest - 0.001 && s * dpr >= FLOOR - 0.01));
+        let floor = if level == Level::Blocks { LAST_RESORT } else { FLOOR };
+        mine.extend(SCALES.into_iter().filter(|s| *s < coarsest - 0.001 && s * dpr >= floor - 0.01));
     }
     let scale = mine.iter().copied().find(|s| pixels * s * s <= budget + 0.01).unwrap_or(*mine.last().unwrap());
     Rung { level, scale }
@@ -449,10 +494,10 @@ impl Shape {
     /// least a twentieth less than the one above ([`CPU`], [`SAVES`]).
     fn levels(self) -> Vec<Level> {
         if !self.cpu_bound {
-            return Level::ALL.to_vec();
+            return Level::AUTO.to_vec();
         }
         let mut out = vec![Level::High];
-        for level in Level::ALL.into_iter().skip(1) {
+        for level in Level::AUTO.into_iter().skip(1) {
             if cpu(level) <= cpu(*out.last().unwrap()) * SAVES {
                 out.push(level);
             }
@@ -472,7 +517,7 @@ pub fn down(rung: Rung, shape: Shape) -> Option<Rung> {
     if let Some(scale) = reach(rung.level, shape.dpr, true).into_iter().find(|s| *s < rung.scale - 0.001) {
         return Some(Rung { level: rung.level, scale });
     }
-    let next = Level::ALL.into_iter().find(|l| *l > rung.level)?;
+    let next = Level::AUTO.into_iter().find(|l| *l > rung.level)?;
     let scale = reach(next, shape.dpr, true).into_iter().find(|s| *s <= rung.scale + 0.001).unwrap_or(rung.scale);
     Some(Rung { level: next, scale })
 }
@@ -492,7 +537,7 @@ pub fn up(rung: Rung, shape: Shape) -> Option<Rung> {
     if let Some(scale) = reach(rung.level, shape.dpr, true).into_iter().rev().find(|s| *s > rung.scale + 0.001) {
         return Some(Rung { level: rung.level, scale });
     }
-    let next = Level::ALL.into_iter().rev().find(|l| *l < rung.level)?;
+    let next = Level::AUTO.into_iter().rev().find(|l| *l < rung.level)?;
     let scale = scales(next, shape.dpr, true).into_iter().rev().find(|s| *s >= rung.scale - 0.001).unwrap_or(rung.scale);
     Some(Rung { level: next, scale })
 }
@@ -749,7 +794,8 @@ pub const CPU: [f32; 4] = [1.9, 1.6, 1.3, 1.];
 const SAVES: f32 = 0.95;
 
 fn cpu(level: Level) -> f32 {
-    CPU[level as usize]
+    // (Blocks is not on the governor's ladder, and has not been measured: as Lowest.)
+    CPU[(level as usize).min(CPU.len() - 1)]
 }
 
 /// What the governor knows of a rung it has tried: how often a step up to it failed, and until when it is not tried.
@@ -1489,6 +1535,7 @@ fn govern(
             Level::Medium => 0.75,
             Level::Low => 0.55,
             Level::Lowest => 0.4,
+            Level::Blocks => 0.3,
         };
         // The pixels drawn this frame. The time burnt stands in for a GPU's, so it is not the main thread's work.
         let drawn = windows.iter().next().map_or(0., |w| w.physical_width() as f32 * w.physical_height() as f32 / 1e6);
@@ -1533,6 +1580,8 @@ fn patch_detail(detail: &mut Detail, patch: &serde_json::Value) {
     flag("sharpen", &mut detail.sharpen);
     flag("fxaa", &mut detail.fxaa);
     flag("room_lamps", &mut detail.room_lamps);
+    flag("blocks", &mut detail.blocks);
+    flag("flat", &mut detail.flat);
     if let Some(n) = patch["shadow_map"].as_u64() {
         detail.shadow_map = n as u32;
     }
@@ -1699,6 +1748,7 @@ export function graphics_scale(s){
 }
 export function graphics_show(text,choice,forced,scale,scaleForced){
  const f=document.querySelector('#fps');if(f)f.dataset.quality=text;
+ document.documentElement.classList.toggle('blocks',/(^|· )Blocks · /.test(text));
  window.hotdogGraphicsChoice=choice;window.hotdogScaleChoice=scale;window.hotdogGraphics=text;window.__hotdogShown=[choice,scale];
  window.dispatchEvent(new CustomEvent('hotdog:graphics',{detail:{text,choice,forced,scale,scaleForced}}));
 }
@@ -1793,6 +1843,40 @@ mod tests {
         assert_eq!(start(Class::Discrete, &Device { memory: 2., ..default() }).0, Level::Low);
     }
 
+    /// Blocks: under Lowest, with everything Lowest gives up and more; hotdogs of blocks in flat colour; picked by its
+    /// name or `blocky` or `potato`; drawn with big pixels in a browser (0.6 million at the most, down to half the
+    /// page's resolution) and at the window's own natively; F8 comes to it after Lowest.
+    #[test]
+    fn blocks_is_the_fifth_level_for_the_weakest_machines_and_only_the_player_picks_it() {
+        assert_eq!(Level::ALL.last(), Some(&Level::Blocks));
+        assert!(Level::Blocks > Level::Lowest && !Level::AUTO.contains(&Level::Blocks));
+        let (blocks, lowest) = (Detail::of(Level::Blocks, Quality::Full), Detail::of(Level::Lowest, Quality::Full));
+        assert!(blocks.blocks && blocks.flat && blocks.lean && !lowest.blocks && !lowest.flat);
+        assert_eq!((blocks.tier, blocks.shadow_map, blocks.lamps, blocks.fog, blocks.hdr, blocks.msaa, blocks.fxaa), (Quality::Minimal, 0, 0, false, false, false, false));
+        assert!(blocks.rays <= lowest.rays && blocks.plants <= lowest.plants);
+        for (text, level) in [("blocks", Level::Blocks), ("Blocky", Level::Blocks), ("potato", Level::Blocks), ("minimal", Level::Lowest)] {
+            assert_eq!(Forced::parse(text).map(|f| f.choice), Some(Choice::Fixed(level)), "{text}");
+        }
+        assert_eq!(Choice::parse("blocks"), Some(Choice::Fixed(Level::Blocks)));
+        assert_eq!(Choice::Fixed(Level::Lowest).next(), Choice::Fixed(Level::Blocks));
+        assert_eq!(Choice::Fixed(Level::Blocks).next(), Choice::Auto);
+        assert_eq!(blocks.label(Choice::Fixed(Level::Blocks), false), "Blocks · 100%");
+        // A 1920x1080 page: half the pixels each way, 0.52 million. A 1366x768 one: 70%. A phone's 3x screen: no finer
+        // than the page's own pixels. Natively: the window's.
+        assert_eq!(picked(Level::Blocks, 1., true, 2.07), Rung { level: Level::Blocks, scale: 0.5 });
+        assert_eq!(picked(Level::Blocks, 1., true, 1.05), Rung { level: Level::Blocks, scale: 0.7 });
+        assert!(picked(Level::Blocks, 3., true, 3.5).scale * 3. <= 1.01);
+        assert_eq!(picked(Level::Blocks, 1., false, 0.), Rung { level: Level::Blocks, scale: 1. });
+        // Auto never comes to it: the governor's steps down end at Lowest, whatever the machine.
+        for shape in [Shape::new(1., true), Shape::new(2., true), Shape::new(1., false), Shape { cpu_bound: true, ..Shape::new(1., true) }] {
+            let (rungs, _) = ladder(Rung { level: Level::High, scale: 1. }, shape);
+            assert!(rungs.iter().all(|r| r.level != Level::Blocks) && rungs.last().unwrap().level == Level::Lowest, "{shape:?}");
+        }
+        for class in [Class::Software, Class::Phone, Class::Integrated, Class::Unknown] {
+            assert_ne!(start(class, &Device::default()).0, Level::Blocks);
+        }
+    }
+
     #[test]
     fn the_ladder_runs_through_every_level_never_finer_on_the_way_down() {
         for dpr in [1., 1.25, 1.5, 2., 3.] {
@@ -1808,9 +1892,10 @@ mod tests {
                 assert_eq!(rungs[at], anchor);
                 assert_eq!(rungs[0].level, Level::High, "{anchor:?} at {dpr}x");
                 assert_eq!(rungs.last().unwrap().level, Level::Lowest);
-                for level in Level::ALL {
+                for level in Level::AUTO {
                     assert!(rungs.iter().any(|r| r.level == level), "{level:?} at {dpr}x");
                 }
+                assert!(rungs.iter().all(|r| r.level != Level::Blocks), "Blocks is the player's to pick, never Auto's");
                 for pair in rungs.windows(2) {
                     assert!(pair[1].level >= pair[0].level && pair[1].scale <= pair[0].scale, "{pair:?} at {dpr}x, {rungs:?}");
                     assert!(pair[1] != pair[0]);
@@ -1844,7 +1929,7 @@ mod tests {
         let (rungs, _) = ladder(Rung { level: High, scale: 1. }, Shape::new(2., true));
         assert!(rungs.iter().any(|r| r.level == High && (r.scale - 0.5).abs() < 0.01));
         // Natively: one rung a level.
-        assert_eq!(ladder(Rung { level: Low, scale: 1. }, Shape::new(1., false)), (Level::ALL.map(|level| Rung { level, scale: 1. }).to_vec(), 2));
+        assert_eq!(ladder(Rung { level: Low, scale: 1. }, Shape::new(1., false)), (Level::AUTO.map(|level| Rung { level, scale: 1. }).to_vec(), 2));
         // With the processor as the limit: the levels alone, each step up to a level's whole resolution first, and
         // only the levels that cost the processor less than the one above.
         let flat = Shape { cpu_bound: true, ..shape };
@@ -1859,7 +1944,7 @@ mod tests {
         }
         // A fixed resolution: the levels alone, at that scale.
         let fixed = Shape { fixed: Some(0.9), ..shape };
-        assert_eq!(ladder(Rung { level: Medium, scale: 0.9 }, fixed), (Level::ALL.map(|level| Rung { level, scale: 0.9 }).to_vec(), 1));
+        assert_eq!(ladder(Rung { level: Medium, scale: 0.9 }, fixed), (Level::AUTO.map(|level| Rung { level, scale: 0.9 }).to_vec(), 1));
     }
 
     #[test]
@@ -2293,7 +2378,7 @@ mod tests {
                 Level::High => 1.9,
                 Level::Medium => 1.5,
                 Level::Low => 1.15,
-                Level::Lowest => 1.,
+                Level::Lowest | Level::Blocks => 1.,
             } * gpu_ms
                 * r.scale
                 * r.scale;

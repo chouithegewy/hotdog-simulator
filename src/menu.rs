@@ -554,12 +554,13 @@ fn slider_text(s: &Settings, slider: Slider) -> String {
 }
 
 /// The quality choices in the page's order.
-const QUALITIES: [crate::quality::Choice; 5] = [
+const QUALITIES: [crate::quality::Choice; 6] = [
     crate::quality::Choice::Auto,
     crate::quality::Choice::Fixed(crate::quality::Level::High),
     crate::quality::Choice::Fixed(crate::quality::Level::Medium),
     crate::quality::Choice::Fixed(crate::quality::Level::Low),
     crate::quality::Choice::Fixed(crate::quality::Level::Lowest),
+    crate::quality::Choice::Fixed(crate::quality::Level::Blocks),
 ];
 const SCALES: [f32; 6] = [1., 0.9, 0.8, 0.7, 0.6, 0.5];
 fn step(world: &mut World, menu: &mut Menu, pick: Pick, by: i32) {
@@ -1354,7 +1355,13 @@ fn settings_page(b: &mut B, menu: &Menu) -> Entity {
                 (crate::quality::Choice::Auto, None) => "AUTO".into(),
                 (crate::quality::Choice::Fixed(level), _) => level.name().to_ascii_uppercase(),
             };
-            let note = if forced { Some(("SET BY THE ADDRESS (?QUALITY=)", FAINT)) } else { Some(("AUTO FOLLOWS THE FRAME RATE", FAINT)) };
+            let note = if forced {
+                Some(("SET BY THE ADDRESS (?QUALITY=)", FAINT))
+            } else if choice == crate::quality::Choice::Fixed(crate::quality::Level::Blocks) {
+                Some(("BLOCK HOTDOGS IN FLAT COLOUR, FOR THE SLOWEST MACHINES", FAINT))
+            } else {
+                Some(("AUTO FOLLOWS THE FRAME RATE", FAINT))
+            };
             let c = chooser(b, Pick::Quality, &value, !forced);
             rows.push(setting(b, "QUALITY", note, c));
             if scalable {

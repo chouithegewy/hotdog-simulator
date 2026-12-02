@@ -211,7 +211,7 @@ impl Budget {
             // (Every quad and particle is an entity the main thread checks, extracts and batches each frame: on the levels
             // for slow processors the oldest stains go sooner.)
             Level::Low => Budget { stains: 70, quads: 200, drips: 2, particles: 90, lights: 0, beads: 0.75, droplets: 0.5, flame: 6, sparks: 0.5 },
-            Level::Lowest => Budget { stains: 36, quads: 100, drips: 1, particles: 45, lights: 0, beads: 0.6, droplets: 0.3, flame: 4, sparks: 0.25 },
+            Level::Lowest | Level::Blocks => Budget { stains: 36, quads: 100, drips: 1, particles: 45, lights: 0, beads: 0.6, droplets: 0.3, flame: 4, sparks: 0.25 },
         }
     }
 }

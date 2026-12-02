@@ -110,7 +110,7 @@ impl Lod {
         match level {
             Level::High | Level::Medium => Lod::Full,
             Level::Low => Lod::Lean,
-            Level::Lowest => Lod::Least,
+            Level::Lowest | Level::Blocks => Lod::Least,
         }
     }
     /// Rows or columns for a surface that has `full` of them at the finest.
