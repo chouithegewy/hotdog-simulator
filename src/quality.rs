@@ -3,8 +3,8 @@
 //! Graphics that suit the device: a level chosen when the game starts, and adjusted while it plays.
 //!
 //! * **Levels.** Five, best first. The last, `Blocks`, is for the weakest machines and is a look of its own: hotdogs
-//!   built of blocks, everything in flat colour with no lighting, and in a browser big unsmoothed pixels. Only the
-//!   player picks it; Auto and the governor keep to the other four. [`Level::High`] is the look the build was made for (everything
+//!   built of blocks, everything in flat colour with no lighting, and in a browser big unsmoothed pixels. The player
+//!   picks it, or Auto comes to it as its very last step (below). [`Level::High`] is the look the build was made for (everything
 //!   natively and on WebGPU, the WebGL 2 set in WebGL 2); `Medium`, `Low` and `Lowest` give up, in
 //!   turn, the costs that buy least. Each is a [`Detail`]: the feature tier `visuals` dresses the scene
 //!   for, the shadow map, anti-aliasing, HDR and bloom, fog, reflections, the film-grain overlay, the
@@ -24,7 +24,9 @@
 //!   ladder gives up features before sharpness, and stops at a floor of 0.7 pixels per CSS pixel
 //!   ([`FLOOR`]) with everything off: under it is a last resort, taken a step at a time and slowly, only
 //!   while the game stays under 24 frames a second there, taken back when it does not help, and left as
-//!   soon as there is room. It
+//!   soon as there is room. A game still under 24 frames a second at the very bottom of that goes to Blocks, which
+//!   has to make it a tenth faster or is taken back for the session; it leaves Blocks again once Blocks runs at the
+//!   display's rate, and stays out if Lowest then keeps 32 frames a second. It
 //!   remembers where it settled, per device, in the browser's local storage, and the next visit
 //!   starts there.
 //! * **The player.** The quality menu on the page's frame-rate line (or F8) picks Auto or a level,
@@ -53,8 +55,8 @@ pub fn best() -> Quality {
 }
 
 /// The five levels a player can pick, best first. The last, Blocks, is a look of its own for the weakest machines
-/// (hotdogs built of blocks, everything drawn in its own flat colour, big pixels): only the player picks it, and Auto
-/// keeps to the four above ([`Level::AUTO`]).
+/// (hotdogs built of blocks, everything drawn in its own flat colour, big pixels): the player picks it, no device starts on
+/// it, and Auto comes to it only as its last step, from Lowest still under 24 frames a second ([`Governor`]).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 pub enum Level {
     High,
@@ -66,8 +68,6 @@ pub enum Level {
 
 impl Level {
     pub const ALL: [Level; 5] = [Level::High, Level::Medium, Level::Low, Level::Lowest, Level::Blocks];
-    /// The levels Auto moves between (the governor's ladder, a device's start).
-    pub const AUTO: [Level; 4] = [Level::High, Level::Medium, Level::Low, Level::Lowest];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -490,25 +490,33 @@ impl Shape {
     pub fn under(self, rung: Rung) -> bool {
         self.scaled() && rung.level == Level::Lowest && rung.scale < self.coarsest(Level::Lowest) - 0.001
     }
+    /// Whether a step down to `rung` is a last resort, for a game under 24 frames a second only: under the floor, or
+    /// Blocks.
+    fn resort(self, rung: Rung) -> bool {
+        self.under(rung) || rung.level == Level::Blocks
+    }
     /// The levels the governor steps through: all of them, or with the processor as the limit those that cost it at
-    /// least a twentieth less than the one above ([`CPU`], [`SAVES`]).
+    /// least a twentieth less than the one above ([`CPU`], [`SAVES`]), and Blocks, the last step whatever the limit
+    /// (what it saves the processor is not measured; a step to it that does not help is taken back, [`Governor`]).
     fn levels(self) -> Vec<Level> {
         if !self.cpu_bound {
-            return Level::AUTO.to_vec();
+            return Level::ALL.to_vec();
         }
         let mut out = vec![Level::High];
-        for level in Level::AUTO.into_iter().skip(1) {
+        for level in [Level::Medium, Level::Low, Level::Lowest] {
             if cpu(level) <= cpu(*out.last().unwrap()) * SAVES {
                 out.push(level);
             }
         }
+        out.push(Level::Blocks);
         out
     }
 }
 
 /// One step down from `rung`: features before sharpness. With the scale moving: the rest of the level's own range
 /// (and at Lowest, under the floor, its last resort), then the next level at the finest of its scales no finer than
-/// this. Otherwise the next level, at this scale as far as its range allows. None at the bottom.
+/// this. Otherwise the next level, at this scale as far as its range allows. Blocks is the bottom: after Lowest's last
+/// resort, at its scale. None there.
 pub fn down(rung: Rung, shape: Shape) -> Option<Rung> {
     if !shape.scaled() {
         let next = shape.levels().into_iter().find(|l| *l > rung.level)?;
@@ -517,14 +525,16 @@ pub fn down(rung: Rung, shape: Shape) -> Option<Rung> {
     if let Some(scale) = reach(rung.level, shape.dpr, true).into_iter().find(|s| *s < rung.scale - 0.001) {
         return Some(Rung { level: rung.level, scale });
     }
-    let next = Level::AUTO.into_iter().find(|l| *l > rung.level)?;
+    let next = Level::ALL.into_iter().find(|l| *l > rung.level)?;
     let scale = reach(next, shape.dpr, true).into_iter().find(|s| *s <= rung.scale + 0.001).unwrap_or(rung.scale);
     Some(Rung { level: next, scale })
 }
 
 /// One step up from `rung`: sharpness before features. With the scale moving: the next finer scale of the level's
 /// own range (from the last resort up through the floor), then the next better level at the coarsest of its scales no
-/// coarser than this. Otherwise the level's finest scale first, then the next better level. None at the top.
+/// coarser than this (from Blocks straight to Lowest at this scale, its last resort counted: Blocks' own sharpness is
+/// not worth more than Lowest's look). Otherwise the level's finest scale first, then the next better level. None at
+/// the top.
 pub fn up(rung: Rung, shape: Shape) -> Option<Rung> {
     if !shape.scaled() {
         let finest = shape.finest(rung.level);
@@ -534,10 +544,14 @@ pub fn up(rung: Rung, shape: Shape) -> Option<Rung> {
         let next = shape.levels().into_iter().rev().find(|l| *l < rung.level)?;
         return Some(Rung { level: next, scale: rung.scale.clamp(shape.coarsest(next), shape.finest(next)) });
     }
+    if rung.level == Level::Blocks {
+        let scale = reach(Level::Lowest, shape.dpr, true).into_iter().rev().find(|s| *s >= rung.scale - 0.001).unwrap_or(rung.scale);
+        return Some(Rung { level: Level::Lowest, scale });
+    }
     if let Some(scale) = reach(rung.level, shape.dpr, true).into_iter().rev().find(|s| *s > rung.scale + 0.001) {
         return Some(Rung { level: rung.level, scale });
     }
-    let next = Level::AUTO.into_iter().rev().find(|l| *l < rung.level)?;
+    let next = Level::ALL.into_iter().rev().find(|l| *l < rung.level)?;
     let scale = scales(next, shape.dpr, true).into_iter().rev().find(|s| *s >= rung.scale - 0.001).unwrap_or(rung.scale);
     Some(Rung { level: next, scale })
 }
@@ -794,7 +808,7 @@ pub const CPU: [f32; 4] = [1.9, 1.6, 1.3, 1.];
 const SAVES: f32 = 0.95;
 
 fn cpu(level: Level) -> f32 {
-    // (Blocks is not on the governor's ladder, and has not been measured: as Lowest.)
+    // (Blocks has not been measured: as Lowest.)
     CPU[(level as usize).min(CPU.len() - 1)]
 }
 
@@ -840,6 +854,8 @@ pub struct Governor {
     /// The step of scale down last taken (to, from), and the pace and the main thread's work before it: it has to help
     /// ([`HELPED`]).
     dropped: Option<(Rung, Rung, f32, Option<f32>)>,
+    /// Blocks was tried and did not make the game faster: not again this session.
+    pointless: bool,
     /// The best it may go to ([`Graphics::cap`]: a replay watched on a phone keeps to the device's own start): it steps
     /// down as ever, and back up no further than this.
     pub cap: Option<Rung>,
@@ -908,6 +924,7 @@ impl Governor {
             changed: now,
             smooth: false,
             dropped: None,
+            pointless: false,
             cap: None,
         }
     }
@@ -1013,15 +1030,21 @@ impl Governor {
             // step that shows no gain there is the display's 60 Hz rounding the frame up to the same whole number of
             // refreshes, and the next step may well show one.)
             let gpu = worked.is_some_and(|w| w < BUSY_IDLE * before);
-            if same(to, self.rung) && mean > before * HELPED && !gpu {
+            if same(to, self.rung) && to.level != from.level {
+                // The step to Blocks: a change of look that has to buy its tenth, whatever holds the game back.
+                if mean > before * HELPED {
+                    self.pointless = true;
+                    return Some(self.go(from, now));
+                }
+            } else if same(to, self.rung) && mean > before * HELPED && !gpu {
                 self.shape.cpu_bound = true;
                 return Some(self.go(from, now));
             }
         }
-        let next = down(self.rung, self.shape);
-        // On the floor and under it a step down is a last resort: only for a game slower than
-        // LAST_RESORT_MS, and only after a longer while; under it, a step back up wants room under that.
-        let (limit, slow_for) = if next.is_some_and(|n| self.shape.under(n)) { (LAST_RESORT_MS, LAST_RESORT_FOR) } else { (TARGET_MS, SLOW_FOR) };
+        let next = down(self.rung, self.shape).filter(|n| !(self.pointless && n.level == Level::Blocks));
+        // On the floor and under it a step down is a last resort, and so is the step to Blocks: only for a game slower
+        // than LAST_RESORT_MS, and only after a longer while; under the floor, a step back up wants room under that.
+        let (limit, slow_for) = if next.is_some_and(|n| self.shape.resort(n)) { (LAST_RESORT_MS, LAST_RESORT_FOR) } else { (TARGET_MS, SLOW_FOR) };
         let slow = mean > limit;
         let roomy = mean < TARGET_MS * ROOMY;
         let spare = roomy || held || (self.shape.under(self.rung) && mean < LAST_RESORT_MS * LAST_RESORT_ROOM);
@@ -1039,13 +1062,16 @@ impl Governor {
                     if busy.is_some_and(|b| b >= BUSY_FULL * mean) {
                         // The main thread is at work the whole frame: fewer pixels cannot help. The levels alone move.
                         self.shape.cpu_bound = true;
-                        match down(self.rung, self.shape) {
+                        match down(self.rung, self.shape).filter(|n| !(self.pointless && n.level == Level::Blocks)) {
                             Some(level) => next = level,
                             None => return None,
                         }
                     } else {
                         self.dropped = Some((next, self.rung, mean, busy));
                     }
+                }
+                if next.level == Level::Blocks {
+                    self.dropped = Some((next, self.rung, mean, busy));
                 }
                 return Some(self.go(next, now));
             }
@@ -1070,6 +1096,9 @@ impl Governor {
             // Under the floor the step only has to stay faster than the last resort's 24 frames a second.
             let bar = if self.shape.under(self.rung) {
                 LAST_RESORT_MS
+            } else if self.rung.level == Level::Blocks {
+                // Out of Blocks to stay only with room over what sent the game there: 32 frames a second.
+                LAST_RESORT_MS * LAST_RESORT_ROOM
             } else if held || roomy {
                 HOLD_MS.max(mean * 1.1)
             } else {
@@ -1847,9 +1876,9 @@ mod tests {
     /// name or `blocky` or `potato`; drawn with big pixels in a browser (0.6 million at the most, down to half the
     /// page's resolution) and at the window's own natively; F8 comes to it after Lowest.
     #[test]
-    fn blocks_is_the_fifth_level_for_the_weakest_machines_and_only_the_player_picks_it() {
+    fn blocks_is_the_fifth_level_for_the_weakest_machines_and_the_last_step_of_the_ladder() {
         assert_eq!(Level::ALL.last(), Some(&Level::Blocks));
-        assert!(Level::Blocks > Level::Lowest && !Level::AUTO.contains(&Level::Blocks));
+        assert!(Level::Blocks > Level::Lowest);
         let (blocks, lowest) = (Detail::of(Level::Blocks, Quality::Full), Detail::of(Level::Lowest, Quality::Full));
         assert!(blocks.blocks && blocks.flat && blocks.lean && !lowest.blocks && !lowest.flat);
         assert_eq!((blocks.tier, blocks.shadow_map, blocks.lamps, blocks.fog, blocks.hdr, blocks.msaa, blocks.fxaa), (Quality::Minimal, 0, 0, false, false, false, false));
@@ -1867,10 +1896,14 @@ mod tests {
         assert_eq!(picked(Level::Blocks, 1., true, 1.05), Rung { level: Level::Blocks, scale: 0.7 });
         assert!(picked(Level::Blocks, 3., true, 3.5).scale * 3. <= 1.01);
         assert_eq!(picked(Level::Blocks, 1., false, 0.), Rung { level: Level::Blocks, scale: 1. });
-        // Auto never comes to it: the governor's steps down end at Lowest, whatever the machine.
+        // Auto comes to it last, by one rung, after all of Lowest, whatever the machine; and no device starts on it.
         for shape in [Shape::new(1., true), Shape::new(2., true), Shape::new(1., false), Shape { cpu_bound: true, ..Shape::new(1., true) }] {
             let (rungs, _) = ladder(Rung { level: Level::High, scale: 1. }, shape);
-            assert!(rungs.iter().all(|r| r.level != Level::Blocks) && rungs.last().unwrap().level == Level::Lowest, "{shape:?}");
+            let n = rungs.len();
+            assert_eq!(rungs.iter().filter(|r| r.level == Level::Blocks).count(), 1, "{shape:?}");
+            assert_eq!((rungs[n - 1].level, rungs[n - 2].level), (Level::Blocks, Level::Lowest), "{shape:?}");
+            assert_eq!(rungs[n - 1].scale, rungs[n - 2].scale, "at the scale Lowest ended on: {shape:?}");
+            assert_eq!(up(rungs[n - 1], shape), Some(rungs[n - 2]), "{shape:?}");
         }
         for class in [Class::Software, Class::Phone, Class::Integrated, Class::Unknown] {
             assert_ne!(start(class, &Device::default()).0, Level::Blocks);
@@ -1891,11 +1924,10 @@ mod tests {
                 let (rungs, at) = ladder(anchor, shape);
                 assert_eq!(rungs[at], anchor);
                 assert_eq!(rungs[0].level, Level::High, "{anchor:?} at {dpr}x");
-                assert_eq!(rungs.last().unwrap().level, Level::Lowest);
-                for level in Level::AUTO {
+                assert_eq!(rungs.last().unwrap().level, Level::Blocks);
+                for level in Level::ALL {
                     assert!(rungs.iter().any(|r| r.level == level), "{level:?} at {dpr}x");
                 }
-                assert!(rungs.iter().all(|r| r.level != Level::Blocks), "Blocks is the player's to pick, never Auto's");
                 for pair in rungs.windows(2) {
                     assert!(pair[1].level >= pair[0].level && pair[1].scale <= pair[0].scale, "{pair:?} at {dpr}x, {rungs:?}");
                     assert!(pair[1] != pair[0]);
@@ -1906,7 +1938,7 @@ mod tests {
                 // Above the last resort every rung keeps to the floor; the last resort is Lowest alone.
                 let floor = rungs.iter().position(|r| shape.under(*r)).unwrap_or(rungs.len());
                 assert!(rungs[..floor].iter().all(|r| r.scale * dpr >= FLOOR - 0.01), "{rungs:?} at {dpr}x");
-                assert!(rungs[floor..].iter().all(|r| r.level == Level::Lowest && r.scale * dpr < FLOOR), "{rungs:?} at {dpr}x");
+                assert!(rungs[floor..].iter().all(|r| r.level >= Level::Lowest && r.scale * dpr < FLOOR), "{rungs:?} at {dpr}x");
             }
         }
         // On a 1x screen the features go before the sharpness: the ladder from High.
@@ -1914,7 +1946,7 @@ mod tests {
         let named = |rungs: &[Rung]| rungs.iter().map(|r| (r.level, (r.scale * 100.).round() as u32)).collect::<Vec<_>>();
         let (rungs, _) = ladder(Rung { level: Level::High, scale: 1. }, shape);
         use Level::*;
-        assert_eq!(named(&rungs), [(High, 100), (High, 90), (Medium, 90), (Low, 90), (Low, 80), (Lowest, 80), (Lowest, 70), (Lowest, 62), (Lowest, 55), (Lowest, 50)]);
+        assert_eq!(named(&rungs), [(High, 100), (High, 90), (Medium, 90), (Low, 90), (Low, 80), (Lowest, 80), (Lowest, 70), (Lowest, 62), (Lowest, 55), (Lowest, 50), (Blocks, 50)]);
         assert_eq!(rungs.iter().position(|r| shape.under(*r)), Some(7));
         // And on the way up the sharpness comes back before the features: from Lowest's last resort through its own
         // range to the whole screen, and only then the better levels.
@@ -1929,7 +1961,7 @@ mod tests {
         let (rungs, _) = ladder(Rung { level: High, scale: 1. }, Shape::new(2., true));
         assert!(rungs.iter().any(|r| r.level == High && (r.scale - 0.5).abs() < 0.01));
         // Natively: one rung a level.
-        assert_eq!(ladder(Rung { level: Low, scale: 1. }, Shape::new(1., false)), (Level::AUTO.map(|level| Rung { level, scale: 1. }).to_vec(), 2));
+        assert_eq!(ladder(Rung { level: Low, scale: 1. }, Shape::new(1., false)), (Level::ALL.map(|level| Rung { level, scale: 1. }).to_vec(), 2));
         // With the processor as the limit: the levels alone, each step up to a level's whole resolution first, and
         // only the levels that cost the processor less than the one above.
         let flat = Shape { cpu_bound: true, ..shape };
@@ -1944,7 +1976,7 @@ mod tests {
         }
         // A fixed resolution: the levels alone, at that scale.
         let fixed = Shape { fixed: Some(0.9), ..shape };
-        assert_eq!(ladder(Rung { level: Medium, scale: 0.9 }, fixed), (Level::AUTO.map(|level| Rung { level, scale: 0.9 }).to_vec(), 1));
+        assert_eq!(ladder(Rung { level: Medium, scale: 0.9 }, fixed), (Level::ALL.map(|level| Rung { level, scale: 0.9 }).to_vec(), 1));
     }
 
     #[test]
@@ -2330,6 +2362,40 @@ mod tests {
     }
 
     #[test]
+    fn still_under_24_fps_at_the_bottom_auto_goes_to_blocks_and_leaves_it_when_lowest_would_hold_32() {
+        // Natively (no scale to give up): 60 ms a frame at Lowest, 40 ms in Blocks. After the long slow while it goes
+        // to Blocks and stays: 25 frames a second there is no sign that Lowest would do.
+        let cost = |speed: f32| move |_: f64, r: Rung| if r.level == Level::Blocks { 40. / speed } else { 60. / speed };
+        let (lowest, blocks) = (Rung { level: Level::Lowest, scale: 1. }, Rung { level: Level::Blocks, scale: 1. });
+        let mut governor = Governor::new(lowest, Shape::new(1., false), 0.);
+        let (now, moves) = run(&mut governor, 0., 300., cost(1.));
+        assert_eq!(moves.iter().map(|m| m.1).collect::<Vec<_>>(), [blocks], "{moves:?}");
+        assert!(moves[0].0 >= QUIET_START + LAST_RESORT_FOR, "{moves:?}");
+        // The machine gets four times as fast: Blocks at the display's rate, and Lowest too (15 ms). Back to Lowest, to
+        // stay.
+        let (now, back) = run(&mut governor, now, 300., |t, r| vsync(cost(4.)(t, r)));
+        assert!(back[0].1 == lowest && back.iter().all(|m| m.1.level != Level::Blocks), "{back:?}");
+        // A machine only three times as fast holds the display's rate in Blocks, but at Lowest (20 ms) every other
+        // refresh, 30 frames a second, under the 32 that staying out of Blocks takes: tried, taken back, and tried less and less often.
+        let mut governor = Governor::new(blocks, Shape::new(1., false), now);
+        let (_, tries) = run(&mut governor, now, 600., |t, r| vsync(cost(3.)(t, r)));
+        assert_eq!(governor.rung, blocks, "{tries:?}");
+        let out = tries.iter().filter(|m| m.1 == lowest).count();
+        assert!((1..=5).contains(&out), "{tries:?}");
+        // A fast game never sees it: 30 frames a second at Lowest holds Lowest.
+        let mut governor = Governor::new(lowest, Shape::new(1., false), 0.);
+        let (_, moves) = run(&mut governor, 0., 300., |_, _| 33.);
+        assert!(moves.is_empty(), "{moves:?}");
+        // In a browser it comes after the last of Lowest's last resort, at that scale: 120 ms at the floor, and Blocks
+        // two thirds of Lowest at the same scale.
+        let (_, floor, at) = floored(120.);
+        let mut governor = Governor::new(floor, Shape::new(1., true), 0.);
+        let (_, moves) = run_busy(&mut governor, 0., 300., |_, r| (if r.level == Level::Blocks { 40. } else { at(r) }, Some(5.)));
+        assert_eq!(governor.rung, Rung { level: Level::Blocks, scale: 0.5 }, "{moves:?}");
+        assert_eq!(moves[moves.len() - 2].1, Rung { level: Level::Lowest, scale: 0.5 }, "{moves:?}");
+    }
+
+    #[test]
     fn a_step_of_scale_that_does_not_help_is_taken_back_and_the_resolution_goes_back_to_the_whole_screen() {
         // A game held back by its processor, with nothing known of the main thread: 50 ms a frame whatever is drawn.
         // The last resort is tried, gains nothing, and is taken back at once; from then on the scale is left alone, and
@@ -2338,7 +2404,10 @@ mod tests {
         let mut governor = Governor::new(floor, Shape::new(1., true), 0.);
         let (_, moves) = run(&mut governor, 0., 600., |_, _| 50.);
         let path: Vec<Rung> = moves.iter().map(|m| m.1).collect();
-        assert_eq!(path, [Rung { level: Level::Lowest, scale: 0.62 }, floor, Rung { level: Level::Lowest, scale: 1. }], "{moves:?}");
+        // (Still under 24 frames a second there, Blocks is tried as well, gains nothing either, and is taken back for good.)
+        let whole = Rung { level: Level::Lowest, scale: 1. };
+        assert_eq!(path, [Rung { level: Level::Lowest, scale: 0.62 }, floor, whole, Rung { level: Level::Blocks, scale: 1. }, whole], "{moves:?}");
+        assert!(moves[4].0 - moves[3].0 < QUIET_LEVEL + WINDOW + 2. * LOOK, "taken back at the first full look: {moves:?}");
         assert!(moves[1].0 - moves[0].0 < QUIET_SCALE + WINDOW + 2. * LOOK, "taken back at the first full look: {moves:?}");
         assert!(governor.shape.cpu_bound);
         // The same higher up, at every step of scale: High at 100% held back by the processor goes to Medium at 100%,
