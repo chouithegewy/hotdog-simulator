@@ -1,0 +1,19 @@
+/target
+/target-map-release
+/target-native
+/pkg
+/dist
+/crates/*/target
+/reports
+/log_*.txt
+/.agents
+/.codex
+/.aws
+/.env*
+**/__pycache__/
+*.pyc
+# Personal source images and reconstruction intermediates.
+/assets/person.png
+/assets/reconstructed/*
+!/assets/reconstructed/face.png
+/src/reconstructed_face.rs

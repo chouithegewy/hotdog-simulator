@@ -1,0 +1,13 @@
+Hotdog Simulator
+Copyright (C) 2026 David Nunes-Childs
+
+Original source code, procedural hotdog/player geometry, food textures,
+gameplay, audio effects, and original garments are licensed under the
+GNU General Public License, version 3 only (GPL-3.0-only). See LICENSE.
+
+This is a copyleft license. Copyright is retained; this project is not
+dedicated to the public domain and does not use a permissive project license.
+
+Third-party scanned humans, photographs, and reference datasets retain
+their respective copyright and licenses. They are not relicensed by this
+notice. See THIRD_PARTY_NOTICES.md and assets/CHARACTER_CREDITS.md.

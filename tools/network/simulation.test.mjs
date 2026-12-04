@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 David Nunes-Childs
+import test from 'node:test';import assert from 'node:assert/strict';
+import {Simulation,ground,canStep,path,FLOOR} from './simulation.mjs';
+const fresh=(demo=false)=>{const s=new Simulation({demo}),p=s.join();return [s,p]};
+test('one human and four active bots fill the five-player roster',()=>{const [s,p]=fresh();assert.equal(s.players.size,5);assert.equal([...s.players.values()].filter(p=>p.bot).length,4);assert.equal(p.ammo[1],3);const q=s.join();assert.equal(q.bot,false);assert.equal(q.ammo[1],3);assert.equal(s.players.size,5)});
+test('authoritative ammunition cannot go negative',()=>{const [s,p]=fresh();for(let i=0;i<10;i++){p.cooldown=0;s.fire(p)}assert.equal(p.ammo[1],0);assert.equal(s.shots.filter(shot=>shot.owner===p.id).length,3)});
+test('friendly fire is disabled during the zombie wave',()=>{const [s,p]=fresh();s.stage='Wave';p.p=[0,FLOOR,2.4];p.direction=[0,0,1];const t=s.players.get(2);t.p=[0,FLOOR,2.7];s.fire(p);assert.equal(t.hp,100)});
+test('friendly fire damages hotdogs only after the wave',()=>{const [s,p]=fresh();s.beginFamine();p.p=[0,FLOOR,2.4];p.direction=[0,0,1];const t=s.players.get(2);t.p=[0,FLOOR,2.7];s.fire(p);assert.equal(t.hp,82);assert.equal(s.friendlyFireEvents,1)});
+test('cover blocks friendly fire',()=>{const [s,p]=fresh();s.beginFamine();p.p=[-.34,FLOOR,2.5];p.direction=[0,0,1];const t=s.players.get(2);t.p=[-.34,FLOOR,3.0];s.fire(p);assert.equal(t.hp,100)});
+test('clearing exactly one six-zombie wave enables the food emergency',()=>{const [s]=fresh(true);for(let i=0;i<1800&&s.stage!=='FreeForAll';i++)s.tick();assert.equal(s.waveSpawned,6);assert.equal(s.waveKills,6);assert.equal(s.stage,'FreeForAll');assert.match(s.alert,/ONLY HOTDOGS/)});
+test('starvation drops HP for every hotdog',()=>{const [s]=fresh();s.beginFamine();for(const p of s.players.values())p.bot=false;s.tick(1);for(const p of s.players.values())assert.ok(Math.abs(p.hp-97.8)<.001)});
+test('eating damages a rival and restores health with a cooldown',()=>{const [s,p]=fresh();s.beginFamine();p.hp=40;const t=s.players.get(2);t.p=p.p.slice();assert.equal(s.eat(p),true);assert.ok(p.hp>40);assert.equal(t.hp,76);assert.equal(s.eat(p),false)});
+test('a fallen hotdog can be consumed once',()=>{const [s,p]=fresh();s.beginFamine();p.hp=20;const t=s.players.get(2);t.p=p.p.slice();s.hurt(t,100);assert.equal(s.eat(p),true);assert.equal(t.consumed,true);assert.equal(p.hp,58)});
+test('demo shows friendly fire, eating, and one winner',()=>{const [s]=fresh(true);for(let i=0;i<3600&&s.stage!=='RoundOver';i++)s.tick();assert.equal(s.stage,'RoundOver');assert.ok(s.friendlyFireEvents>0);assert.ok([...s.players.values()].some(p=>p.meals>0));assert.equal([...s.players.values()].filter(p=>p.alive).length,1)});
+test('both ramps reach the turret deck without a jump or teleport',()=>{for(const [a,b] of [[[.55,3.53],[1.4,3.53]],[[1.65,2.46],[1.65,3.3]]]){const [s,p]=fresh();p.p=[a[0],FLOOR,a[1]];for(let i=1;i<=100;i++){const t=i/100,x=a[0]+(b[0]-a[0])*t,z=a[1]+(b[1]-a[1])*t,q=[x,ground(x,z),z];assert.ok(canStep(p.p,q));s.elapsed+=1/30;s.input(p,{type:'input',p:q});assert.deepEqual(p.p,q)}assert.ok(Math.abs(p.p[1]-(FLOOR+.28))<.00001)}});
+test('sideways stepping cannot snap a player onto the high deck',()=>{assert.equal(canStep([1.2,FLOOR,3.3],[1.26,FLOOR,3.3]),false)});
+test('remote teleports and ammo pickups are rejected',()=>{const [s,p]=fresh(),before=p.p.slice();s.input(p,{type:'input',p:[-1.5,FLOOR,2.4],pickup:3});assert.deepEqual(p.p,before);assert.equal(p.ammo[1],3)});
+test('disconnected humans are replaced by bots and rounds reset cleanly',()=>{const [s,p]=fresh();const q=s.join();s.leave(q.id);assert.equal(s.players.size,5);assert.equal(s.players.get(q.id).bot,true);p.hp=4;p.consumed=true;s.reset();assert.equal(p.hp,100);assert.equal(p.consumed,false);assert.equal(s.stage,'Warmup');assert.equal(s.enemies.length,0)});
+test('navigation routes around counter cover',()=>{assert.ok(path([-.7,2.81],[.1,2.81]).length>1);assert.deepEqual(path([-.7,2.81],[-.34,2.81]),[])});
