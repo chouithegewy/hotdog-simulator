@@ -1189,13 +1189,17 @@ fn tune_room_lights(
             // A stimmed hotdog's glow keeps the brightness its stim gives it (player_model/stim.rs).
             Without<crate::player_model::stim::StimLight>,
             Without<crate::floor::Lamp>,
+            Without<crate::hall::Lamp>,
         ),
     >,
 ) {
     let look = theme.look();
+    // (In the shut fridge, hall.rs, none of the kitchen's lamps reach inside.)
+    let shut = crate::hall::shut(game.as_deref());
     // Until the round starts the ceiling spot lights the breakfast scene; then the sun takes over.
     let playing = game.is_some_and(|g| g.playing());
-    let room = if playing { look.room } else { look.room.sqrt() };
+    let room = if shut { 0. } else if playing { look.room } else { look.room.sqrt() };
+    let fill = if shut { 0. } else { look.fill };
     // At the Lowest level the kitchen's own lamps go out in a round (`Detail::room_lamps`): turned down to a glimmer
     // there, they cost every pixel they reach a light of its own. Hidden, they are left out of the lights altogether.
     let shown = if !playing || detail.is_none_or(|d| d.room_lamps) { Visibility::Inherited } else { Visibility::Hidden };
@@ -1223,8 +1227,8 @@ fn tune_room_lights(
         if baseline.is_none() {
             commands.entity(entity).try_insert(Baseline(full));
         }
-        if point.intensity != full * look.fill {
-            point.intensity = full * look.fill;
+        if point.intensity != full * fill {
+            point.intensity = full * fill;
         }
         if ours {
             show(&mut commands, entity, visibility);
@@ -1252,7 +1256,7 @@ fn follow_intro(
     bounds: Option<Res<ArenaBounds>>,
     detail: Option<Res<Detail>>,
 ) {
-    let open = if game.is_some_and(|g| g.playing()) {
+    let open = if game.as_ref().is_some_and(|g| g.playing()) {
         1.
     } else if let Some(scene) = scene {
         scene
@@ -1262,14 +1266,17 @@ fn follow_intro(
         1.
     };
     let look = theme.look();
+    // The shut fridge (hall.rs): no sun and none of the theme's lamps inside, and only a little of its fill.
+    let shut = crate::hall::shut(game.as_deref());
+    let (outside, inside) = if shut { (0., crate::hall::AMBIENT) } else { (open, 1.) };
     for (full, mut sun) in &mut suns {
-        if sun.illuminance != full.0 * open {
-            sun.illuminance = full.0 * open;
+        if sun.illuminance != full.0 * outside {
+            sun.illuminance = full.0 * outside;
         }
     }
     for (full, mut lamp) in &mut lamps {
-        if lamp.intensity != full.0 * open {
-            lamp.intensity = full.0 * open;
+        if lamp.intensity != full.0 * outside {
+            lamp.intensity = full.0 * outside;
         }
     }
     let beyond = look.haze.to_linear() * open;
@@ -1291,13 +1298,13 @@ fn follow_intro(
         if ambient.color != tint {
             ambient.color = tint;
         }
-        let nits = look.nits * open * lift;
+        let nits = look.nits * open * lift * inside;
         if ambient.brightness != nits {
             ambient.brightness = nits;
         }
         if let Some(mut environment) = environment {
-            if environment.intensity != look.environment * open {
-                environment.intensity = look.environment * open;
+            if environment.intensity != look.environment * open * inside {
+                environment.intensity = look.environment * open * inside;
             }
         }
         let clear = ClearColorConfig::Custom(beyond.into());

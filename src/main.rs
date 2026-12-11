@@ -19,6 +19,7 @@ mod deathcam;
 mod director;
 mod fight;
 mod flat;
+mod hall;
 mod forts;
 mod fu;
 mod gamepad;
@@ -135,6 +136,7 @@ fn main() {
         .add_plugins(touch::Plugin)
         .add_plugins(gamepad::Plugin)
         .add_plugins(flat::Plugin)
+        .add_plugins(hall::Plugin)
         .add_plugins(bake::Plugin)
         .add_plugins(kungfu::Plugin)
         .add_plugins(tags::Plugin)
