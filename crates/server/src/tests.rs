@@ -1934,16 +1934,16 @@ fn a_client_over_a_jittery_link_predicts_its_walk_and_its_jumps_as_the_server_ha
     hub.event(Event::Open { peer: 1, page: false, outbox });
     hub.event(Event::Message { peer: 1, message: json!({"type": "join", "version": 12, "name": "Nell"}) });
     hub.event(Event::Message { peer: 1, message: json!({"type": "ready", "ready": true}) });
-    while hub.lobby.game.stage() != "Warmup" {
+    while hub.rooms[0].lobby.game.stage() != "Warmup" {
         hub.advance();
     }
     // Nobody else moves, the wave never comes, and this hotdog stands in the open.
     let me = 1u32;
-    for (i, q) in hub.lobby.game.feast.players.iter_mut().enumerate() {
+    for (i, q) in hub.rooms[0].lobby.game.feast.players.iter_mut().enumerate() {
         (q.bot, q.p) = (false, [-1.6 + (i as f32 + 1.) * 0.1, FLOOR, 3.55]);
     }
-    hub.lobby.game.feast.warmup = f32::INFINITY;
-    hub.lobby.game.feast.players[0].p = [0., FLOOR, 2.6];
+    hub.rooms[0].lobby.game.feast.warmup = f32::INFINITY;
+    hub.rooms[0].lobby.game.feast.players[0].p = [0., FLOOR, 2.6];
     for _ in 0..(1.5 * HZ) as usize {
         hub.advance();
     }
@@ -2068,7 +2068,7 @@ fn on_a_dev_server_the_first_join_that_asks_for_the_sandbox_gets_it_later_joins_
     let first = socket(&mut hub, 1, json!({"type": "join", "version": 12, "name": "Ann", "json": true, "sandbox": asked}));
     let welcome = &texts(&first, "welcome")[0];
     assert!(welcome["map"].as_str().unwrap().contains("\"name\": \"Countertop Fort\""), "the mode's default map");
-    let game = &hub.lobby.game;
+    let game = &hub.rooms[0].lobby.game;
     assert_eq!((game.map.name.as_str(), game.phase, game.stage()), ("Countertop Fort", Phase::Round, "Fight"), "no lobby, no build phase");
     assert!(game.rules().sandbox && game.rules().ammo && game.rules().bots == Some(2));
     let me = game.player(1).unwrap();
@@ -2081,24 +2081,24 @@ fn on_a_dev_server_the_first_join_that_asks_for_the_sandbox_gets_it_later_joins_
     // Somebody else joining plays the same game at once, whatever they asked for.
     let second = socket(&mut hub, 2, json!({"type": "join", "version": 12, "name": "Ben", "sandbox": {"sandbox": true, "god": true, "mode": "siege"}}));
     assert_eq!(texts(&second, "welcome").len(), 1);
-    let game = &hub.lobby.game;
+    let game = &hub.rooms[0].lobby.game;
     assert_eq!((game.map.name.as_str(), game.rules().god), ("Countertop Fort", false));
     assert!(game.player(2).unwrap().alive && !game.waiting(2) && !game.player(2).unwrap().bot);
     for _ in 0..600 {
         hub.advance();
     }
-    assert_eq!(hub.lobby.game.stage(), "Fight", "ten seconds on: no phase change");
+    assert_eq!(hub.rooms[0].lobby.game.stage(), "Fight", "ten seconds on: no phase change");
     assert_eq!(hub.status()["rules"], json!("sandbox weapons=mustard,sniper ammo=inf bots=2 botmode=idle"));
     // The last to leave ends it: the lobby's own game is back.
     hub.event(Event::Closed { peer: 1 });
-    assert!(hub.lobby.game.rules().sandbox, "one still plays");
+    assert!(hub.rooms[0].lobby.game.rules().sandbox, "one still plays");
     hub.event(Event::Closed { peer: 2 });
-    let game = &hub.lobby.game;
+    let game = &hub.rooms[0].lobby.game;
     assert_eq!((game.map.name.as_str(), game.stage(), game.rules().active()), ("Counter Siege", "Lobby", false));
     // And the next sandbox can be another.
     let third = socket(&mut hub, 3, json!({"type": "join", "version": 12, "name": "Cy", "sandbox": {"sandbox": "", "mode": "ffa", "weapons": "all"}}));
     assert_eq!(texts(&third, "welcome").len(), 1);
-    let game = &hub.lobby.game;
+    let game = &hub.rooms[0].lobby.game;
     assert_eq!((game.map.name.as_str(), game.stage(), game.rules().ffa, game.rules().sandbox), ("Counter Siege", "FreeForAll", true, true));
     assert!((1..kitchen_sim::feast::GUNS).all(|w| game.player(1).unwrap().owned[w]));
 }
@@ -2107,19 +2107,19 @@ fn without_dev_a_joins_sandbox_is_passed_over_and_a_join_without_one_is_as_it_al
     let mut hub = hub_with(Settings::default());
     let inbox = socket(&mut hub, 1, json!({"type": "join", "version": 12, "name": "Ann", "json": true, "sandbox": {"sandbox": "", "god": true}}));
     assert_eq!(texts(&inbox, "welcome").len(), 1);
-    assert_eq!((hub.lobby.game.stage(), hub.lobby.game.rules().active()), ("Lobby", false));
+    assert_eq!((hub.rooms[0].lobby.game.stage(), hub.rooms[0].lobby.game.rules().active()), ("Lobby", false));
     assert_eq!(texts(&inbox, "snapshot").pop().unwrap().get("rules"), None, "no rules in the frame");
     assert_eq!(hub.status()["dev"], json!(false));
     // On a --dev server, a join without `sandbox` is a lobby game as before.
     let mut hub = hub_with(Settings { dev: true, ..Settings::default() });
     let inbox = socket(&mut hub, 1, json!({"type": "join", "version": 12, "name": "Ann"}));
     assert_eq!(texts(&inbox, "welcome").len(), 1);
-    assert_eq!((hub.lobby.game.stage(), hub.lobby.game.rules().active()), ("Lobby", false));
+    assert_eq!((hub.rooms[0].lobby.game.stage(), hub.rooms[0].lobby.game.rules().active()), ("Lobby", false));
     assert!(texts(&inbox, "error").is_empty());
     // A sandbox asked for while somebody plays is passed over.
     let late = socket(&mut hub, 2, json!({"type": "join", "version": 12, "name": "Ben", "sandbox": {"sandbox": ""}}));
     assert_eq!(texts(&late, "welcome").len(), 1);
-    assert!(!hub.lobby.game.rules().active());
+    assert!(!hub.rooms[0].lobby.game.rules().active());
 }
 #[test]
 fn free_for_all_is_a_mode_the_leader_chooses_it_plays_any_map_newcomers_sit_down_at_once_and_the_round_ends_in_the_lobby() {
@@ -2169,26 +2169,26 @@ fn the_sandbox_takes_a_tune_from_a_game_socket_tells_every_player_and_the_rounds
     assert_eq!(texts(&a, "tuning")[0], json!({"type": "tuning", "text": "mustard.speed=1.1", "editable": true}), "the server's --tune, and that it may change");
     let b = socket(&mut hub, 2, json!({"type": "join", "version": 12, "name": "Ben"}));
     hub.event(Event::Message { peer: 1, message: json!({"type": "tune", "text": "sniper.speed=12 nonsense=2"}) });
-    assert_eq!(hub.lobby.game.feast.tune.speed[2], 12.);
+    assert_eq!(hub.rooms[0].lobby.game.feast.tune.speed[2], 12.);
     for inbox in [&a, &b] {
         assert_eq!(texts(inbox, "tuning").last().unwrap()["text"], json!("mustard.speed=1.1 sniper.speed=12"));
     }
     // A round of mustard leaves at the tuned speed; the next round keeps the tuning.
-    assert!(hub.lobby.game.feast.fire(1, Vec3::NEG_Z, 1));
-    let v = Vec3::from_array(hub.lobby.game.feast.projectiles.last().unwrap().v).length();
+    assert!(hub.rooms[0].lobby.game.feast.fire(1, Vec3::NEG_Z, 1));
+    let v = Vec3::from_array(hub.rooms[0].lobby.game.feast.projectiles.last().unwrap().v).length();
     assert!((v - 1.1).abs() < 1e-4, "{v}");
-    hub.lobby.game.feast.reset();
-    assert_eq!(hub.lobby.game.feast.tune.speed[2], 12.);
+    hub.rooms[0].lobby.game.feast.reset();
+    assert_eq!(hub.rooms[0].lobby.game.feast.tune.speed[2], 12.);
     hub.event(Event::Message { peer: 2, message: json!({"type": "tune", "text": "reset"}) });
     assert_eq!(texts(&a, "tuning").last().unwrap()["text"], json!(""));
     // The sandbox over, the server's own tuning is back.
     hub.event(Event::Closed { peer: 1 });
     hub.event(Event::Closed { peer: 2 });
-    assert_eq!(hub.lobby.game.feast.tune.text(), "mustard.speed=1.1");
+    assert_eq!(hub.rooms[0].lobby.game.feast.tune.text(), "mustard.speed=1.1");
     // Outside the sandbox (or without --dev) a tune changes nothing: the sender is told the tuning as it stands.
     let c = socket(&mut hub, 3, json!({"type": "join", "version": 12, "name": "Cy"}));
     hub.event(Event::Message { peer: 3, message: json!({"type": "tune", "text": "mustard.speed=5"}) });
-    assert_eq!(hub.lobby.game.feast.tune.speed[1], 1.1);
+    assert_eq!(hub.rooms[0].lobby.game.feast.tune.speed[1], 1.1);
     assert_eq!(texts(&c, "tuning").last().unwrap(), &json!({"type": "tuning", "text": "mustard.speed=1.1", "editable": false}));
 }
 #[test]
@@ -2512,10 +2512,10 @@ fn somebody_who_arrives_during_a_game_waits_in_the_fridge_and_may_not_play_the_b
 fn walking_at_the_table_goes_nowhere() {
     use crate::hub::Event;
     let (mut hub, _) = cards_hub(1);
-    let place = |hub: &Hub| -> Vec<[f32; 3]> { hub.lobby.game.feast.players.iter().map(|p| p.p).collect() };
-    let bodies = |hub: &Hub| -> Vec<[f64; 3]> { hub.lobby.game.feast.players.iter().map(|p| hub.lobby.game.feast.body(p.id).expect("a body").p).collect() };
+    let place = |hub: &Hub| -> Vec<[f32; 3]> { hub.rooms[0].lobby.game.feast.players.iter().map(|p| p.p).collect() };
+    let bodies = |hub: &Hub| -> Vec<[f64; 3]> { hub.rooms[0].lobby.game.feast.players.iter().map(|p| hub.rooms[0].lobby.game.feast.body(p.id).expect("a body").p).collect() };
     let (seats, held) = (place(&hub), bodies(&hub));
-    let weapon = hub.lobby.game.player(1).unwrap().weapon;
+    let weapon = hub.rooms[0].lobby.game.player(1).unwrap().weapon;
     let everything = button::PRONE | button::CROUCH | button::STIM | button::JUMP | button::FIRE | button::MELEE | button::EAT | button::GRAB | button::THROW;
     // Binary batches of commands (eight at most each): walking, and every button on every other one.
     for first in (1..=40).step_by(8) {
@@ -2532,10 +2532,10 @@ fn walking_at_the_table_goes_nowhere() {
         assert_eq!(place(&hub), seats, "the hotdogs stay at their seats");
     }
     assert_eq!(bodies(&hub), held, "and so do their bodies");
-    let me = hub.lobby.game.player(1).unwrap();
+    let me = hub.rooms[0].lobby.game.player(1).unwrap();
     assert!(!me.prone && !me.crouch && me.stim == 0. && me.weapon == weapon, "no stance, stim or gun at a card table");
-    assert_eq!(hub.lobby.game.applied(1), 80, "the commands were taken as read all the same");
-    assert_eq!(hub.lobby.game.waiting_commands(1), 0);
+    assert_eq!(hub.rooms[0].lobby.game.applied(1), 80, "the commands were taken as read all the same");
+    assert_eq!(hub.rooms[0].lobby.game.waiting_commands(1), 0);
 }
 #[test]
 fn a_person_who_leaves_is_replaced_by_a_bot_that_keeps_their_score() {
@@ -2629,12 +2629,12 @@ fn cards_hub(n: u64) -> (Hub, Vec<Inbox>) {
         hub.event(Event::Message { peer, message: json!({"type": "ready", "ready": true}) });
     }
     for _ in 0..600 {
-        if hub.lobby.game.phase == Phase::Round {
+        if hub.rooms[0].lobby.game.phase == Phase::Round {
             break;
         }
         hub.advance();
     }
-    assert_eq!(hub.lobby.game.phase, Phase::Round);
+    assert_eq!(hub.rooms[0].lobby.game.phase, Phase::Round);
     // (On a frame step, when the table has been looked at.)
     while !hub.tick.is_multiple_of(2) {
         hub.advance();
@@ -2647,11 +2647,11 @@ fn cards_hub(n: u64) -> (Hub, Vec<Inbox>) {
 fn at_the_table(hub: &mut Hub, people: u64, found: impl Fn(&cards::View) -> bool) -> cards::View {
     use crate::hub::Event;
     for _ in 0..36000 {
-        let view = cards_of(&hub.lobby.game).view();
+        let view = cards_of(&hub.rooms[0].lobby.game).view();
         if found(&view) {
             return view;
         }
-        keep_the_game_going(&view, hub.lobby.game.feast.cards.as_mut().unwrap());
+        keep_the_game_going(&view, hub.rooms[0].lobby.game.feast.cards.as_mut().unwrap());
         if let Some((seat, _)) = view.choosing.filter(|(seat, _)| (*seat as u64) < people) {
             hub.event(Event::Message { peer: seat as u64 + 1, message: json!({"type": "cards", "action": "target", "seat": pick(&view, seat)}) });
         }
@@ -2674,7 +2674,7 @@ fn asked(seat: usize) -> impl Fn(&cards::View) -> bool {
 /// The table's view as JSON, without its clock (the seconds a person has left run on between the versions that are
 /// sent, so that what is sent has the clock as it was).
 fn view_of(hub: &Hub) -> Value {
-    without_clock(serde_json::to_value(cards_of(&hub.lobby.game).view()).unwrap())
+    without_clock(serde_json::to_value(cards_of(&hub.rooms[0].lobby.game).view()).unwrap())
 }
 fn without_clock(mut table: Value) -> Value {
     table["clock"] = Value::Null;
@@ -2700,7 +2700,7 @@ fn every_game_socket_is_sent_the_table_when_it_changes() {
     hub.advance();
     hub.advance();
     let (told_a, told_b) = (texts(a, "cards").len(), texts(b, "cards").len());
-    let version = cards_of(&hub.lobby.game).version();
+    let version = cards_of(&hub.rooms[0].lobby.game).version();
     assert_eq!(texts(a, "cards").last().unwrap()["table"]["version"], json!(version));
     for _ in 0..20 {
         hub.advance();
@@ -2708,7 +2708,7 @@ fn every_game_socket_is_sent_the_table_when_it_changes() {
     assert_eq!((texts(a, "cards").len(), texts(b, "cards").len()), (told_a, told_b));
     // A flip is: both are told, on the next frame step.
     hub.event(Event::Message { peer: 1, message: json!({"type": "cards", "action": "flip"}) });
-    assert_ne!(cards_of(&hub.lobby.game).version(), version);
+    assert_ne!(cards_of(&hub.rooms[0].lobby.game).version(), version);
     hub.advance();
     hub.advance();
     for inbox in [a, b] {
@@ -2722,12 +2722,12 @@ fn every_game_socket_is_sent_the_table_when_it_changes() {
     let c = socket(&mut hub, 3, json!({"type": "join", "version": 12, "name": "P3", "json": true}));
     assert_eq!(texts(&c, "cards").len(), 1);
     assert_eq!(without_clock(texts(&c, "cards")[0]["table"].clone()), view_of(&hub));
-    let version = cards_of(&hub.lobby.game).version();
+    let version = cards_of(&hub.rooms[0].lobby.game).version();
     at_the_table(&mut hub, 2, |v| v.version != version);
     hub.advance();
     hub.advance();
     assert_eq!(texts(&c, "cards").len(), 2);
-    assert_eq!(texts(&c, "cards")[1]["table"]["version"], json!(cards_of(&hub.lobby.game).version()));
+    assert_eq!(texts(&c, "cards")[1]["table"]["version"], json!(cards_of(&hub.rooms[0].lobby.game).version()));
     // A page's lobby socket is sent none of it.
     let (outbox, lobby_inbox, _) = Outbox::memories();
     hub.event(Event::Open { peer: 4, page: true, outbox });
@@ -2749,7 +2749,7 @@ fn a_game_that_is_not_fully_loaded_sends_no_table() {
     for _ in 0..600 {
         hub.advance();
     }
-    assert_eq!(hub.lobby.game.phase, Phase::Round);
+    assert_eq!(hub.rooms[0].lobby.game.phase, Phase::Round);
     assert!(texts(&a, "cards").is_empty());
     assert_eq!(texts(&a, "snapshot").last().unwrap().get("rules"), None);
     // A card command in a siege does nothing at all.
@@ -2766,7 +2766,7 @@ fn a_socket_commands_only_for_its_own_seat_and_malformed_card_messages_change_no
     // stop that names seat 1 changes nothing.
     let view = at_the_table(&mut hub, 2, asked(1));
     assert_eq!(view.seats[1].status, cards::Status::In);
-    let (version, shown) = (cards_of(&hub.lobby.game).version(), view_of(&hub));
+    let (version, shown) = (cards_of(&hub.rooms[0].lobby.game).version(), view_of(&hub));
     for message in [
         json!({"type": "cards", "action": "stop", "seat": 1}),
         json!({"type": "cards", "action": "flip", "seat": 1}),
@@ -2775,7 +2775,7 @@ fn a_socket_commands_only_for_its_own_seat_and_malformed_card_messages_change_no
         json!({"type": "cards", "action": "target", "seat": 1}),
     ] {
         say(&mut hub, 1, message.clone());
-        assert_eq!(cards_of(&hub.lobby.game).version(), version, "{message}");
+        assert_eq!(cards_of(&hub.rooms[0].lobby.game).version(), version, "{message}");
     }
     assert_eq!(view_of(&hub), shown);
     // Malformed ones, from the person whose go it is: nothing changes, nothing is said, nothing panics.
@@ -2805,7 +2805,7 @@ fn a_socket_commands_only_for_its_own_seat_and_malformed_card_messages_change_no
     ] {
         say(&mut hub, 2, junk.clone());
         say(&mut hub, 1, junk.clone());
-        assert_eq!(cards_of(&hub.lobby.game).version(), version, "{junk}");
+        assert_eq!(cards_of(&hub.rooms[0].lobby.game).version(), version, "{junk}");
     }
     assert_eq!(view_of(&hub), shown);
     for inbox in &inboxes {
@@ -2820,18 +2820,18 @@ fn a_socket_commands_only_for_its_own_seat_and_malformed_card_messages_change_no
     };
     say(&mut hub, 9, json!({"type": "cards", "action": "flip"}));
     say(&mut hub, 9, json!({"type": "cards", "action": "target", "seat": 1}));
-    assert_eq!(cards_of(&hub.lobby.game).version(), version);
+    assert_eq!(cards_of(&hub.rooms[0].lobby.game).version(), version);
     assert!(texts(&stranger, "error").is_empty());
     // Then the person whose go it is, as themselves: stopping is taken.
     say(&mut hub, 2, json!({"type": "cards", "action": "stop"}));
-    assert_ne!(cards_of(&hub.lobby.game).version(), version);
-    assert_eq!(cards_of(&hub.lobby.game).view().seats[1].status, cards::Status::Stopped);
-    assert_eq!(cards_of(&hub.lobby.game).view().seats[0].cards, view.seats[0].cards, "the other person's cards were not touched");
+    assert_ne!(cards_of(&hub.rooms[0].lobby.game).version(), version);
+    assert_eq!(cards_of(&hub.rooms[0].lobby.game).view().seats[1].status, cards::Status::Stopped);
+    assert_eq!(cards_of(&hub.rooms[0].lobby.game).view().seats[0].cards, view.seats[0].cards, "the other person's cards were not touched");
 }
 #[test]
 fn the_command_line_starts_the_lobby_on_fully_loaded_with_mode_cards_and_only_on_counter_siege() {
     use std::io::{Read, Write};
-    let args = |a: &[&str]| -> Vec<String> { ["--port", "0", "--root", ROOT].iter().chain(a).map(|s| s.to_string()).collect() };
+    let args = |a: &[&str]| -> Vec<String> { ["--port", "0", "--root", ROOT, "--one-game"].iter().chain(a).map(|s| s.to_string()).collect() };
     let config = crate::config::parse(&args(&["--mode", "cards"])).unwrap();
     let cards = |c: &crate::config::Config| c.mode.as_deref() == Some("cards");
     assert!(cards(&config) && !config.random && config.map.name == "Counter Siege");
@@ -2867,9 +2867,9 @@ fn the_dev_sandbox_can_play_fully_loaded_too_and_it_is_on_counter_siege() {
     let mut hub = Hub::new(t.lobby, crate::config::Net::default());
     let a = socket(&mut hub, 1, json!({"type": "join", "version": 12, "name": "Ann", "json": true, "sandbox": {"sandbox": "", "mode": "cards"}}));
     assert_eq!(texts(&a, "welcome").len(), 1);
-    let game = &hub.lobby.game;
+    let game = &hub.rooms[0].lobby.game;
     assert_eq!((game.map.name.as_str(), game.phase, game.rules().sandbox, game.rules().cards, game.feast.cards.is_some()), ("Counter Siege", Phase::Round, true, true, true));
-    assert_eq!(hub.lobby.current.mode, "cards");
+    assert_eq!(hub.rooms[0].lobby.current.mode, "cards");
     assert_eq!(hub.status()["mode"], json!("cards"));
     assert_eq!(texts(&a, "cards").len(), 1, "told at once");
     for _ in 0..120 {
@@ -2879,7 +2879,7 @@ fn the_dev_sandbox_can_play_fully_loaded_too_and_it_is_on_counter_siege() {
     assert_eq!(without_clock(texts(&a, "cards").last().unwrap()["table"].clone()), view_of(&hub));
     // The last to leave ends it: the lobby's own game is back, with no table.
     hub.event(Event::Closed { peer: 1 });
-    let game = &hub.lobby.game;
+    let game = &hub.rooms[0].lobby.game;
     assert_eq!((game.map.name.as_str(), game.feast.cards.is_none(), game.rules().cards), ("Countertop Fort", true, false));
     assert_eq!(hub.status()["mode"], json!("forts"));
     // The next to join a game of Fully Loaded is told its table afresh (a new game's versions count from nothing).
@@ -2897,12 +2897,12 @@ fn griddle_hub() -> (Hub, Inbox) {
     let mut hub = hub_with(Settings { dev: true, ..Settings::default() });
     let asked = json!({"sandbox": "", "bots": "0", "mode": "forts"});
     let a = socket(&mut hub, 1, json!({"type": "join", "version": 12, "name": "Ann", "json": true, "sandbox": asked}));
-    assert_eq!(hub.lobby.game.map.name, "Countertop Fort");
+    assert_eq!(hub.rooms[0].lobby.game.map.name, "Countertop Fort");
     (hub, a)
 }
 /// Puts player 1's hotdog where it can use the griddle: 0.15 m in front of the dial, looking at it.
 fn at_the_dial(hub: &mut Hub) -> usize {
-    let game = &mut hub.lobby.game;
+    let game = &mut hub.rooms[0].lobby.game;
     let block = game.map.blocks.iter().position(|b| b.style == "griddle").unwrap();
     let plate = kitchen_sim::griddle::Plate::of(&game.map.blocks[block]);
     let at = [plate.dial[0] + plate.front[0] * 0.15, FLOOR, plate.dial[2] + plate.front[1] * 0.15];
@@ -2911,7 +2911,7 @@ fn at_the_dial(hub: &mut Hub) -> usize {
     block
 }
 fn flips(hub: &Hub) -> u32 {
-    hub.lobby.game.feast.griddles[0].flips
+    hub.rooms[0].lobby.game.feast.griddles[0].flips
 }
 #[test]
 fn a_map_with_a_griddle_tells_every_game_socket_its_state_as_they_sit_down_when_it_flips_and_every_second() {
@@ -2954,8 +2954,8 @@ fn a_map_with_a_griddle_tells_every_game_socket_its_state_as_they_sit_down_when_
     assert!(told.iter().skip(before.0).all(|m| m["griddles"][0]["on"] == json!(true) && m["griddles"][0]["by"] == json!(1)));
     // Anyone's use: the other player's hotdog (a seat's own, whatever the message says) switches it off.
     {
-        let plate = kitchen_sim::griddle::Plate::of(&hub.lobby.game.map.blocks[block]);
-        let p = &mut hub.lobby.game.feast.players[1];
+        let plate = kitchen_sim::griddle::Plate::of(&hub.rooms[0].lobby.game.map.blocks[block]);
+        let p = &mut hub.rooms[0].lobby.game.feast.players[1];
         (p.p, p.yaw) = ([plate.dial[0] + 0.1, FLOOR, plate.dial[2] + 0.1], plate.front[0].atan2(plate.front[1]) + 0.2);
     }
     let was = texts(&b, "griddle").len();
@@ -2985,7 +2985,7 @@ fn use_at_the_griddle_flips_it_only_for_a_hotdog_within_reach_of_the_dial_facing
     hub.event(Event::Message { peer: 1, message: json!({"type": "griddle"}) });
     assert_eq!(flips(&hub), 0);
     at_the_dial(&mut hub);
-    hub.lobby.game.feast.players[0].yaw += 3.;
+    hub.rooms[0].lobby.game.feast.players[0].yaw += 3.;
     hub.event(Event::Message { peer: 1, message: json!({"type": "griddle"}) });
     assert_eq!(flips(&hub), 0);
     let stranger = {
@@ -2999,10 +2999,10 @@ fn use_at_the_griddle_flips_it_only_for_a_hotdog_within_reach_of_the_dial_facing
     assert!(texts(&stranger, "error").is_empty());
     assert_eq!(texts(&a, "griddle").len(), told, "nothing flipped, nothing sent");
     // Dead: nothing.
-    hub.lobby.game.feast.players[0].alive = false;
+    hub.rooms[0].lobby.game.feast.players[0].alive = false;
     hub.event(Event::Message { peer: 1, message: json!({"type": "griddle"}) });
     assert_eq!(flips(&hub), 0);
-    hub.lobby.game.feast.players[0].alive = true;
+    hub.rooms[0].lobby.game.feast.players[0].alive = true;
     // As itself, within reach, facing the dial: it flips. Pressed twice at once it flips once (the griddle holds still a moment).
     hub.event(Event::Message { peer: 1, message: json!({"type": "griddle"}) });
     hub.event(Event::Message { peer: 1, message: json!({"type": "griddle"}) });
@@ -3011,9 +3011,9 @@ fn use_at_the_griddle_flips_it_only_for_a_hotdog_within_reach_of_the_dial_facing
     // Not in a round (the fridge): passed over. (A lobby game is a game in the lobby phase.)
     let mut lobby = hub_with(Settings::default());
     let c = socket(&mut lobby, 1, json!({"type": "join", "version": 12, "name": "Cy", "json": true}));
-    lobby.lobby.game = Game::new(read_map("assets/maps/pillow-fort.json"), &Settings::default());
-    assert_eq!(lobby.lobby.game.phase, Phase::Lobby);
-    assert!(!lobby.lobby.game.use_griddle(1));
+    lobby.rooms[0].lobby.game = Game::new(read_map("assets/maps/pillow-fort.json"), &Settings::default());
+    assert_eq!(lobby.rooms[0].lobby.game.phase, Phase::Lobby);
+    assert!(!lobby.rooms[0].lobby.game.use_griddle(1));
     assert!(texts(&c, "error").is_empty());
 }
 #[test]
@@ -3027,8 +3027,8 @@ fn a_new_round_tells_the_sockets_the_griddle_is_off_again_and_a_map_without_one_
     }
     assert!(texts(&a, "griddle").last().unwrap()["griddles"][0]["temp"].as_f64().unwrap() > 30.);
     // The round starts afresh (the game does this by itself at a round's end): the griddle is off and cold, and the sockets hear so at the next frame.
-    hub.lobby.game.feast.reset();
-    assert_eq!((hub.lobby.game.feast.griddles[0].on, hub.lobby.game.feast.griddles[0].temp), (false, 21.));
+    hub.rooms[0].lobby.game.feast.reset();
+    assert_eq!((hub.rooms[0].lobby.game.feast.griddles[0].on, hub.rooms[0].lobby.game.feast.griddles[0].temp), (false, 21.));
     let was = texts(&a, "griddle").len();
     for _ in 0..4 {
         hub.advance();
@@ -3043,7 +3043,7 @@ fn a_new_round_tells_the_sockets_the_griddle_is_off_again_and_a_map_without_one_
     for _ in 0..600 {
         hub.advance();
     }
-    assert_eq!(hub.lobby.game.phase, Phase::Round);
+    assert_eq!(hub.rooms[0].lobby.game.phase, Phase::Round);
     hub.event(Event::Message { peer: 1, message: json!({"type": "griddle"}) });
     assert!(texts(&b, "griddle").is_empty() && texts(&b, "error").is_empty());
 }
@@ -3116,18 +3116,18 @@ fn the_fight_reaches_every_game_socket_as_json_beside_unchanged_frames_and_a_per
         hub.event(Event::Message { peer, message: json!({"type": "ready", "ready": true}) });
     }
     for _ in 0..600 {
-        if hub.lobby.game.phase == Phase::Round {
+        if hub.rooms[0].lobby.game.phase == Phase::Round {
             break;
         }
         hub.advance();
     }
-    assert_eq!(hub.lobby.game.phase, Phase::Round);
+    assert_eq!(hub.rooms[0].lobby.game.phase, Phase::Round);
     // A person presses the trigger: a light strike in its style, which the next message says.
-    let style = hub.lobby.game.feast.kungfu.as_ref().unwrap().fighter(me).unwrap().style;
+    let style = hub.rooms[0].lobby.game.feast.kungfu.as_ref().unwrap().fighter(me).unwrap().style;
     let want = style.move_in(Slot::Light1);
     let mut found = None;
     for k in 0..240u32 {
-        let free = hub.lobby.game.feast.kungfu_view().unwrap().fighter(me).is_some_and(|f| kitchen_sim::kungfu::free(f, hub.lobby.game.feast.elapsed));
+        let free = hub.rooms[0].lobby.game.feast.kungfu_view().unwrap().fighter(me).is_some_and(|f| kitchen_sim::kungfu::free(f, hub.rooms[0].lobby.game.feast.elapsed));
         let buttons = if free && k % 2 == 1 { button::FIRE } else { 0 };
         let c = Command::new(k + 1, Vec2::ZERO, 0., 0., buttons, 0, None);
         hub.event(Event::Binary { peer: 1, bytes: Batch { ack: 0, resync: false, time: k, commands: vec![c] }.encode() });
@@ -3145,7 +3145,7 @@ fn the_fight_reaches_every_game_socket_as_json_beside_unchanged_frames_and_a_per
     // Frames are as they always were (binary, protocol 12): they still decode, and the style is the hotdog's weapon.
     let bytes = frames.lock().unwrap().last().cloned().expect("binary frames");
     assert_eq!(bytes[0], kitchen_sim::net::FRAME);
-    let player = hub.lobby.game.player(me).unwrap();
+    let player = hub.rooms[0].lobby.game.player(me).unwrap();
     assert_eq!(player.weapon, style as usize + 1);
     // The fight is not re-sent while nothing in it changes: at most one message a frame.
     let before = texts(&b, "kungfu").len();
@@ -3224,8 +3224,8 @@ fn the_reserves_and_reloads_reach_every_game_socket_when_they_change() {
     let told = texts(&a, "ammo");
     assert_eq!(told.len(), 1, "on sitting down");
     let stocks: Vec<Stock> = serde_json::from_value(told[0]["hotdogs"].clone()).unwrap();
-    assert_eq!(stocks.len(), hub.lobby.game.feast.players.len());
-    assert_eq!(stocks, hub.lobby.game.feast.stocks());
+    assert_eq!(stocks.len(), hub.rooms[0].lobby.game.feast.players.len());
+    assert_eq!(stocks, hub.rooms[0].lobby.game.feast.stocks());
     // Nothing changes: nothing more is sent.
     for _ in 0..10 {
         hub.advance();
@@ -3236,8 +3236,8 @@ fn the_reserves_and_reloads_reach_every_game_socket_when_they_change() {
     }
     assert_eq!(texts(&a, "ammo").len(), before, "nothing changed");
     // A reserve changes and a reload begins: both are told, once each.
-    let id = hub.lobby.game.feast.players[0].id;
-    let p = hub.lobby.game.feast.player_mut(id).unwrap();
+    let id = hub.rooms[0].lobby.game.feast.players[0].id;
+    let p = hub.rooms[0].lobby.game.feast.player_mut(id).unwrap();
     (p.alive, p.weapon, p.ammo[RIFLE], p.reserve[RIFLE], p.carry) = (true, RIFLE, 5, 77, -1);
     for _ in 0..4 {
         hub.advance();
@@ -3245,8 +3245,8 @@ fn the_reserves_and_reloads_reach_every_game_socket_when_they_change() {
     let last: Vec<Stock> = serde_json::from_value(texts(&a, "ammo").last().unwrap()["hotdogs"].clone()).unwrap();
     assert_eq!(last.iter().find(|s| s.id == id).unwrap().reserve[RIFLE], 77);
     let sent = texts(&a, "ammo").len();
-    hub.lobby.game.feast.stage = Stage::Wave;
-    assert!(hub.lobby.game.feast.reload(id));
+    hub.rooms[0].lobby.game.feast.stage = Stage::Wave;
+    assert!(hub.rooms[0].lobby.game.feast.reload(id));
     for _ in 0..4 {
         hub.advance();
     }
@@ -3258,10 +3258,10 @@ fn the_reserves_and_reloads_reach_every_game_socket_when_they_change() {
     // A client's copy of the round takes it in: the reserve and the reload as the server has them.
     // (At the moment the server's reload stands at: in the lobby the round's clock runs on without the round.)
     let mut copy = Feast::new(false);
-    let r = hub.lobby.game.feast.player(id).unwrap().reload.unwrap();
+    let r = hub.rooms[0].lobby.game.feast.player(id).unwrap().reload.unwrap();
     copy.elapsed = r.at + r.of - r.left;
     copy.restock(&last);
-    let (theirs, ours) = (copy.player(id).unwrap(), hub.lobby.game.feast.player(id).unwrap());
+    let (theirs, ours) = (copy.player(id).unwrap(), hub.rooms[0].lobby.game.feast.player(id).unwrap());
     assert_eq!(theirs.reserve, ours.reserve);
     assert!((theirs.reload.unwrap().left - ours.reload.unwrap().left).abs() < 1e-3, "{:?} against {:?} at {}", theirs.reload, ours.reload, copy.elapsed);
 }
@@ -3396,12 +3396,12 @@ fn the_titan_reaches_every_game_socket_as_json_on_joining_on_change_and_every_se
         hub.event(Event::Message { peer, message: json!({"type": "ready", "ready": true}) });
     }
     for _ in 0..600 {
-        if hub.lobby.game.phase == Phase::Round {
+        if hub.rooms[0].lobby.game.phase == Phase::Round {
             break;
         }
         hub.advance();
     }
-    assert_eq!(hub.lobby.game.phase, Phase::Round);
+    assert_eq!(hub.rooms[0].lobby.game.phase, Phase::Round);
     // The bots fight: the titan's health falls and its moves are told, as the server's own view has them.
     let before = texts(&b, "titan").len();
     for _ in 0..(20. * HZ) as usize {
@@ -3412,7 +3412,7 @@ fn the_titan_reaches_every_game_socket_as_json_on_joining_on_change_and_every_se
     assert!(told.iter().any(|v| v.hp < v.max), "the titan was hurt");
     assert!(told.iter().any(|v| v.events.iter().any(|e| e.kind == Some(kitchen_sim::titan::EventKind::Tell))), "its tells");
     let last = told.last().unwrap();
-    let server = hub.lobby.game.feast.titan_view().unwrap();
+    let server = hub.rooms[0].lobby.game.feast.titan_view().unwrap();
     assert_eq!((last.titan, last.max), (server.titan, server.max));
     // At most a message a frame step, and at least one a SYNC while nothing changes (the round over and still).
     let every = crate::config::Net::default().every() as usize;
@@ -3421,7 +3421,7 @@ fn the_titan_reaches_every_game_socket_as_json_on_joining_on_change_and_every_se
         hub.advance();
     }
     assert!(texts(&b, "titan").len() - before <= 120 / every);
-    let game = &mut hub.lobby.game.feast;
+    let game = &mut hub.rooms[0].lobby.game.feast;
     game.stage = Stage::RoundOver;
     (game.over_at, game.follow) = (game.elapsed, false);
     for _ in 0..(0.5 * HZ) as usize {
@@ -3436,4 +3436,140 @@ fn the_titan_reaches_every_game_socket_as_json_on_joining_on_change_and_every_se
     // Frames are as they always were: binary, protocol 12.
     let bytes = frames.lock().unwrap().last().cloned().expect("binary frames");
     assert_eq!(bytes[0], kitchen_sim::net::FRAME);
+}
+
+// ----- The fridge everybody arrives in, and the games started from it (hub.rs).
+
+/// A server with a fridge: The Fridge for a hall, and a siege on Counter Siege for every game started from it.
+fn fridge_hub() -> Hub {
+    let game = Game::with_rules(read_map("assets/hall/the-fridge.json"), &Settings::default(), Rules::hall(lobby::HALL));
+    let hall = Lobby::new(game, Settings::default(), Options::new(maps_folder()));
+    let maker = Box::new(|| Lobby::new(Game::new(read_map("assets/maps/counter-siege.json"), &Settings::default()), Settings::default(), Options::new(maps_folder())));
+    Hub::with_hall(hall, maker, crate::config::Net::default())
+}
+/// One browser on a hub: its lobby socket says hello, then its game socket joins with the token it was given. Returns
+/// what the page and the game were sent, and the member.
+fn browser(hub: &mut Hub, peer: u64, name: &str) -> (Inbox, Inbox, u32) {
+    use crate::hub::Event;
+    let (outbox, page) = Outbox::memory();
+    hub.event(Event::Open { peer, page: true, outbox });
+    hub.event(Event::Message { peer, message: json!({"type": "hello", "name": name}) });
+    let welcome = texts(&page, "welcome").pop().expect("a welcome");
+    let game = socket(hub, peer + 1, json!({"type": "join", "version": 12, "token": welcome["token"], "json": true}));
+    (page, game, welcome["id"].as_u64().unwrap() as u32)
+}
+/// A third of a second of the loop.
+fn turn(hub: &mut Hub) {
+    for _ in 0..20 {
+        if hub.advance() {
+            hub.send();
+        }
+    }
+}
+fn roster(page: &Inbox) -> Value {
+    texts(page, "roster").pop().expect("a roster")
+}
+#[test]
+fn everybody_arrives_in_the_fridge_walks_there_unhurt_and_starts_joins_and_leaves_games_which_go_when_empty() {
+    use crate::hub::Event;
+    let mut hub = fridge_hub();
+    let say = |hub: &mut Hub, peer: u64, message: Value| hub.event(Event::Message { peer, message });
+    let (ann_page, ann_game, ann) = browser(&mut hub, 1, "Ann");
+    let (bo_page, bo_game, bo) = browser(&mut hub, 3, "Bo");
+    assert_ne!(ann, bo);
+    turn(&mut hub);
+    // Both are in the fridge: its map, a hotdog each and nobody else about, and no leader.
+    assert!(texts(&ann_game, "welcome")[0]["map"].as_str().unwrap().contains("\"name\": \"The Fridge\""));
+    let seen = roster(&ann_page);
+    assert_eq!((&seen["room"], &seen["capacity"], &seen["leader"], &seen["games"]), (&json!({"id": 0, "name": "The fridge", "hall": true}), &json!(lobby::HALL), &Value::Null, &json!([])));
+    assert_eq!(seen["members"].as_array().unwrap().len(), 2);
+    let hall = &hub.rooms[0].lobby.game;
+    assert_eq!((hall.feast.players.len(), hall.feast.players.iter().filter(|p| p.alive).count()), (lobby::HALL, 2));
+    assert!(hall.rules().hall && hall.stage() != "Lobby");
+    // Shot at point blank, nobody is hurt.
+    let me = hub.rooms[0].lobby.player(ann).unwrap();
+    hub.rooms[0].lobby.game.feast.hurt(me, 500.);
+    turn(&mut hub);
+    assert!(hub.rooms[0].lobby.game.player(me).unwrap().alive);
+    // Ann starts a game: a room of its own, which she leads; her game is told its map, and Bo sees it listed.
+    say(&mut hub, 1, json!({"type": "game", "action": "create", "name": "Siege night"}));
+    turn(&mut hub);
+    assert_eq!(hub.rooms.len(), 2);
+    let map = texts(&ann_game, "map").pop().expect("the game's map");
+    assert!(map["map"].as_str().unwrap().contains("\"name\": \"Counter Siege\""));
+    let seen = roster(&ann_page);
+    assert_eq!((&seen["room"], &seen["leader"], &seen["stage"], &seen["capacity"]), (&json!({"id": 1, "name": "Siege night", "hall": false}), &json!(ann), &json!("Lobby"), &json!(CAPACITY)));
+    assert!(seen.get("games").is_none());
+    let listed = roster(&bo_page);
+    assert_eq!(listed["members"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["games"], json!([{"id": 1, "name": "Siege night", "mode": "siege", "map": "Counter Siege", "stage": "Lobby", "players": 1, "capacity": CAPACITY, "host": seen["members"][0]["name"]}]));
+    assert!(texts(&bo_page, "system").iter().any(|m| m["text"].as_str().unwrap().ends_with("went to Siege night")));
+    assert_eq!(hub.rooms[0].lobby.game.feast.players.iter().filter(|p| p.alive).count(), 1, "her hotdog in the fridge is gone");
+    // Only from the fridge is a game started; a game that is not there cannot be joined.
+    say(&mut hub, 1, json!({"type": "game", "action": "create"}));
+    say(&mut hub, 3, json!({"type": "game", "action": "join", "id": 7}));
+    assert_eq!(hub.rooms.len(), 2);
+    assert!(texts(&ann_page, "notice").pop().unwrap()["text"].as_str().unwrap().starts_with("Leave this game first"));
+    assert_eq!(texts(&bo_page, "notice").pop().unwrap()["text"], "That game is over.");
+    // Bo joins it: both are in its lobby, and what is said there stays there.
+    say(&mut hub, 3, json!({"type": "game", "action": "join", "id": 1}));
+    turn(&mut hub);
+    assert!(texts(&bo_game, "map").pop().unwrap()["map"].as_str().unwrap().contains("\"name\": \"Counter Siege\""));
+    assert_eq!(roster(&bo_page)["members"].as_array().unwrap().len(), 2);
+    assert_eq!(hub.rooms[1].lobby.player(bo).map(|p| hub.rooms[1].lobby.game.connected(p)), Some(true));
+    say(&mut hub, 3, json!({"type": "chat", "text": "hello"}));
+    assert_eq!(texts(&ann_page, "chat").len(), 1);
+    // Both ready: the game's own countdown runs, as in any lobby.
+    say(&mut hub, 1, json!({"type": "ready", "ready": true}));
+    say(&mut hub, 3, json!({"type": "ready", "ready": true}));
+    turn(&mut hub);
+    assert!(roster(&ann_page)["countdown"].is_number());
+    assert_eq!(hub.status()["games"], 1);
+    assert_eq!((hub.status()["fridge"].clone(), hub.status()["humans"].clone(), hub.status()["lobby"].clone()), (json!(true), json!(2), json!(2)));
+    // Bo goes back to the fridge; then Ann's browser closes, and the game goes with her.
+    say(&mut hub, 3, json!({"type": "game", "action": "leave"}));
+    turn(&mut hub);
+    assert!(texts(&bo_game, "map").pop().unwrap()["map"].as_str().unwrap().contains("\"name\": \"The Fridge\""));
+    assert_eq!((roster(&bo_page)["room"]["hall"].clone(), roster(&bo_page)["games"][0]["players"].clone()), (json!(true), json!(1)));
+    assert!(texts(&bo_game, "error").is_empty() && texts(&ann_game, "error").is_empty());
+    hub.event(Event::Closed { peer: 1 });
+    hub.event(Event::Closed { peer: 2 });
+    turn(&mut hub);
+    assert_eq!(hub.rooms.len(), 1);
+    assert_eq!(roster(&bo_page)["games"], json!([]));
+    // A game socket with no page (the native client) is put in a game of its own, and the next one with it.
+    let guest = socket(&mut hub, 9, json!({"type": "join", "version": 12, "name": "Cy", "json": true}));
+    let other = socket(&mut hub, 10, json!({"type": "join", "version": 12, "name": "Di", "json": true}));
+    turn(&mut hub);
+    assert!(texts(&guest, "welcome")[0]["map"].as_str().unwrap().contains("\"name\": \"Counter Siege\""));
+    assert_eq!((hub.rooms.len(), hub.rooms[1].lobby.members.len()), (2, 2));
+    assert!(texts(&other, "error").is_empty());
+    assert_eq!(roster(&bo_page)["games"][0]["players"], 2);
+}
+#[test]
+fn a_game_that_is_full_takes_nobody_else_and_the_server_holds_only_so_many_games() {
+    use crate::hub::Event;
+    let mut hub = fridge_hub();
+    let mut pages = vec![];
+    for i in 0..CAPACITY as u64 + 1 {
+        pages.push(browser(&mut hub, 1 + i * 2, &format!("P{i}")));
+    }
+    hub.event(Event::Message { peer: 1, message: json!({"type": "game", "action": "create"}) });
+    for i in 1..CAPACITY as u64 + 1 {
+        hub.event(Event::Message { peer: 1 + i * 2, message: json!({"type": "game", "action": "join", "id": 1}) });
+    }
+    turn(&mut hub);
+    assert_eq!((hub.rooms[1].lobby.members.len(), hub.rooms[0].lobby.members.len()), (CAPACITY, 1));
+    assert_eq!(hub.rooms[1].name, "P0's game");
+    let last = &pages[CAPACITY].0;
+    assert_eq!(texts(last, "notice").pop().unwrap()["text"], "That game is full.");
+    assert_eq!(roster(last)["room"]["hall"], true);
+    // As many games as the server holds, and no more.
+    for _ in 0..lobby::ROOMS + 2 {
+        hub.event(Event::Message { peer: 1 + CAPACITY as u64 * 2, message: json!({"type": "game", "action": "create"}) });
+        hub.event(Event::Message { peer: 1 + CAPACITY as u64 * 2, message: json!({"type": "game", "action": "leave"}) });
+    }
+    assert!(hub.rooms.len() <= lobby::ROOMS + 1, "{}", hub.rooms.len());
+    turn(&mut hub);
+    assert_eq!(hub.rooms.len(), 2, "the games nobody stayed in are gone");
 }

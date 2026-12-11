@@ -22,7 +22,7 @@ const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 /// A server on a free port of this machine, started with `args` (as on the command line).
 async fn serve(args: &[&str]) -> SocketAddr {
     // (No replays: these tests would otherwise record into the repository's replays folder.)
-    let mut all: Vec<String> = ["--port", "0", "--root", ROOT, "--replays-keep", "0"].iter().map(|s| s.to_string()).collect();
+    let mut all: Vec<String> = ["--port", "0", "--root", ROOT, "--replays-keep", "0", "--one-game"].iter().map(|s| s.to_string()).collect();
     all.extend(args.iter().map(|s| s.to_string()));
     let config = config::parse(&all).expect("a valid command line");
     hotdog_server::start(config, false).await.expect("the server starts").addr

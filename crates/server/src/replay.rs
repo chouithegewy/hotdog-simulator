@@ -471,7 +471,7 @@ mod tests {
         let game = Game::new(map, &settings);
         let lobby = Lobby::new(game, settings, Options::new(Path::new(ROOT).join("assets/maps")));
         let mut hub = Hub::new(lobby, Net::default());
-        hub.replays = Replays::new(dir.to_path_buf(), KEEP);
+        hub.rooms[0].replays = Replays::new(dir.to_path_buf(), KEEP);
         hub
     }
 
@@ -485,7 +485,7 @@ mod tests {
         let game = Game::with_rules(map, &settings, kitchen_sim::rules::Rules::parse("mode=siege"));
         let lobby = Lobby::new(game, settings, Options::new(Path::new(ROOT).join("assets/maps")));
         let mut hub = Hub::new(lobby, Net::default());
-        hub.replays = Replays::new(dir.to_path_buf(), KEEP);
+        hub.rooms[0].replays = Replays::new(dir.to_path_buf(), KEEP);
         let (outbox, _inbox, _frames) = Outbox::memories();
         hub.event(Event::Open { peer: 1, page: false, outbox });
         hub.event(Event::Message { peer: 1, message: json!({"type": "join", "version": 12, "name": "Nell"}) });
@@ -494,7 +494,7 @@ mod tests {
                 hub.send();
             }
         }
-        let id = hub.replays.recording().expect("recording");
+        let id = hub.rooms[0].replays.recording().expect("recording");
         hub.event(Event::Closed { peer: 1 });
         while !hub.advance() {}
         hub.send();
@@ -516,7 +516,7 @@ mod tests {
                 hub.send();
             }
         }
-        assert!(hub.replays.recording().is_none() && list(&dir).is_empty());
+        assert!(hub.rooms[0].replays.recording().is_none() && list(&dir).is_empty());
         // A game socket joins (and never acknowledges: every frame it is sent is whole) and watches the bots.
         let (outbox, inbox, frames) = Outbox::memories();
         hub.event(Event::Open { peer: 1, page: false, outbox });
@@ -528,12 +528,12 @@ mod tests {
                 hub.send();
             }
         }
-        let id = hub.replays.recording().expect("recording while somebody plays");
+        let id = hub.rooms[0].replays.recording().expect("recording while somebody plays");
         // The socket leaves: the recording is finished.
         hub.event(Event::Closed { peer: 1 });
         while !hub.advance() {}
         hub.send();
-        assert!(hub.replays.recording().is_none());
+        assert!(hub.rooms[0].replays.recording().is_none());
         let listed = list(&dir);
         assert_eq!(listed.len(), 1);
         let e = &listed[0];
@@ -598,7 +598,7 @@ mod tests {
         let game = Game::new(map, &settings);
         let lobby = Lobby::new(game, settings, Options::new(Path::new(ROOT).join("assets/maps")));
         let mut hub = Hub::new(lobby, Net::default());
-        hub.replays = Replays::new(dir.to_path_buf(), KEEP);
+        hub.rooms[0].replays = Replays::new(dir.to_path_buf(), KEEP);
         let (outbox, _inbox, _frames) = Outbox::memories();
         hub.event(Event::Open { peer: 1, page: false, outbox });
         hub.event(Event::Message { peer: 1, message: json!({"type": "join", "version": 12, "name": "Nell"}) });
@@ -607,8 +607,8 @@ mod tests {
                 hub.send();
             }
         }
-        let id = hub.replays.recording().expect("recording");
-        let titan = hub.lobby.game.feast.titan_id().expect("a titan");
+        let id = hub.rooms[0].replays.recording().expect("recording");
+        let titan = hub.rooms[0].lobby.game.feast.titan_id().expect("a titan");
         hub.event(Event::Closed { peer: 1 });
         while !hub.advance() {}
         hub.send();
@@ -672,6 +672,14 @@ mod tests {
 
     /// A player's own view as its client sends it: its header, and a batch of `n` frames at 60 a second ending at `to`
     /// (ms on the server's clock), each with a shot.
+    /// A player's `pov` message handed to the first room's recording (the message is made first: it may read the hub).
+    macro_rules! pov_of {
+        ($hub:expr, $player:expr, $message:expr) => {{
+            let message = $message;
+            let (game, tick) = (hub_game(&$hub), $hub.tick);
+            $hub.rooms[0].replays.pov(game, tick, 60, $player, message)
+        }};
+    }
     fn header(player: u32) -> Value {
         json!({"type": "pov", "header": serde_json::from_str::<Value>(&pov::Header { player, clock: "server".into(), rate: 60, ..Default::default() }.text()).unwrap()})
     }
@@ -737,7 +745,7 @@ mod tests {
         }
         // Otto is still played and sent every frame after its view was dropped (30 a second).
         assert!(frames_after >= 6 * 30 - 2 && !otto_out.killed.load(std::sync::atomic::Ordering::Relaxed), "{frames_after} frames, socket open");
-        assert_eq!((hub.replays.views_kept, hub.replays.views_refused), (10 + 3, 7));
+        assert_eq!((hub.rooms[0].replays.views_kept, hub.rooms[0].replays.views_refused), (10 + 3, 7));
         hub.event(Event::Closed { peer: 1 });
         hub.event(Event::Closed { peer: 2 });
         while !hub.advance() {}
@@ -768,18 +776,18 @@ mod tests {
     #[test]
     fn a_view_too_fast_too_large_out_of_the_match_or_not_its_own_is_refused() {
         let cases: [(&str, fn(&mut Hub, u32) -> Vec<bool>); 5] = [
-            ("its own", |hub, a| vec![hub.replays.pov(hub_game(hub), hub.tick, 60, a, &header(a + 1))]),
-            ("before its header", |hub, a| vec![hub.replays.pov(hub_game(hub), hub.tick, 60, a, &batch(1, server_ms(hub) - 100., 30))]),
+            ("its own", |hub, a| vec![pov_of!(hub, a, &header(a + 1))]),
+            ("before its header", |hub, a| vec![pov_of!(hub, a, &batch(1, server_ms(hub) - 100., 30))]),
             ("too fast", |hub, a| {
-                let mut kept = vec![hub.replays.pov(hub_game(hub), hub.tick, 60, a, &header(a))];
+                let mut kept = vec![pov_of!(hub, a, &header(a))];
                 for k in 0..12 {
-                    kept.push(hub.replays.pov(hub_game(hub), hub.tick, 60, a, &batch(k, server_ms(hub) - 100. - (12 - k) as f64, 1)));
+                    kept.push(pov_of!(hub, a, &batch(k, server_ms(hub) - 100. - (12 - k) as f64, 1)));
                 }
                 kept
             }),
-            ("outside the match", |hub, a| vec![hub.replays.pov(hub_game(hub), hub.tick, 60, a, &header(a)), hub.replays.pov(hub_game(hub), hub.tick, 60, a, &batch(1, server_ms(hub) + 9000., 30))]),
+            ("outside the match", |hub, a| vec![pov_of!(hub, a, &header(a)), pov_of!(hub, a, &batch(1, server_ms(hub) + 9000., 30))]),
             ("may keep", |hub, a| {
-                let mut kept = vec![hub.replays.pov(hub_game(hub), hub.tick, 60, a, &header(a))];
+                let mut kept = vec![pov_of!(hub, a, &header(a))];
                 // Batches of noise near the most a message may hold, two a second: far more than a screen's view is.
                 for k in 0..120u32 {
                     steps(hub, 30);
@@ -799,7 +807,7 @@ mod tests {
                         }
                         n -= 20;
                     };
-                    kept.push(hub.replays.pov(hub_game(hub), hub.tick, 60, a, &json!({"type": "pov", "seq": k, "data": pov::base64(&b)})));
+                    kept.push(pov_of!(hub, a, &json!({"type": "pov", "seq": k, "data": pov::base64(&b)})));
                     if !kept.last().unwrap() {
                         break;
                     }
@@ -814,13 +822,13 @@ mod tests {
             let (outbox, inbox, _) = Outbox::memories();
             let a = joined(&mut hub, 1, "Nell", outbox, &inbox);
             steps(&mut hub, 60);
-            assert!(hub.replays.recording().is_some(), "{name}");
+            assert!(hub.rooms[0].replays.recording().is_some(), "{name}");
             let kept = case(&mut hub, a);
-            assert!(hub.replays.views_refused > 0, "{name}: {kept:?}");
+            assert!(hub.rooms[0].replays.views_refused > 0, "{name}: {kept:?}");
             // Dropped for the rest of the recording: a good batch after it is refused too.
-            let header_kept = hub.replays.pov(hub_game(&hub), hub.tick, 60, a, &header(a));
+            let header_kept = pov_of!(hub, a, &header(a));
             steps(&mut hub, 30);
-            let after = hub.replays.pov(hub_game(&hub), hub.tick, 60, a, &batch(99, server_ms(&hub) - 100., 30));
+            let after = pov_of!(hub, a, &batch(99, server_ms(&hub) - 100., 30));
             assert!(!header_kept && !after, "{name}");
             hub.event(Event::Closed { peer: 1 });
             while !hub.advance() {}

@@ -68,7 +68,7 @@ html[data-screen=menu] .modes{z-index:8}</style>
 <div id="loading" class="loading" role="progressbar" aria-label="Loading the game"><p class="eyebrow">Hotdog simulator</p><p class="note">Loading…</p><div class="bar"><i></i></div></div>
 <div id="replay-note" class="replay-note" role="alert" hidden><p class="eyebrow">Replay</p><h2></h2><p class="line"></p><div class="actions"></div></div>
 <script type="module">
-const build='hotdog-condiments-20261111';
+const build='hotdog-condiments-20261210';
 // lobby.js: the lobby, the graphics menus on the frame-rate line, and what a replay's guard below decides. Every page has it,
 // imported before the address is read.
 const page=await import(`./lobby.js?v=${build}`).catch(error=>{console.error('lobby.js could not be loaded',error);return null});
@@ -182,6 +182,11 @@ const loading=(()=>{const box=document.querySelector('#loading'),note=box.queryS
 // in the address forces one. The build's module is fetched alongside its script, not after it.
 const query=new URLSearchParams(location.search),load=dir=>{const wasm=loading.fetchBuild(`./${dir}/hotdog_simulator_bg.wasm?v=${build}`);wasm.catch(()=>{});loading.watch();
  return import(`./${dir}/hotdog_simulator.js?v=${build}`).then(m=>m.default({module_or_path:wasm}))};
+// A bare address on a game server with a fridge (crates/server hub.rs: its /status says `fridge`) is the game online, where everybody arrives in the fridge:
+// the address is given ?mp here, before the game reads it (src/runtime.rs). ?play is the game alone, as it always was, and any other address is as it was.
+const BARE=['webgl2','webgpu','quality','scale','touch','stun','team'];
+if([...query.keys()].every(key=>BARE.includes(key))&&!location.hash.includes('map=')){try{const told=await fetch('status',{cache:'no-store',signal:AbortSignal.timeout(2500)}).then(r=>r.ok?r.json():null);
+ if(told?.game==='hotdog-simulator'&&told.fridge){query.set('mp','');history.replaceState(history.state,'','?'+query.toString().replace(/=(&|$)/g,'$1')+location.hash)}}catch{}}
 // A map can arrive three ways: handed over by the editor's Play button after #map= in the address, named with
 // ?map=file-name (a file in assets/maps), or sent by the editor while it is open so edits show up as they are made.
 // The game reads window.hotdogMap when it starts and watches window.hotdogMapVersion for changes.

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 David Nunes-Childs
-// The multiplayer lobby's side of the page: the header ("Waiting for game", players in the lobby, the next game), the next
+// The multiplayer lobby's side of the page. On a server with a fridge everybody arrives in (the default: crates/server/src/hub.rs) the page is first in
+// the fridge: its header, who is there, the games to join and a button to start one, the chat and the voice, while the game itself walks a hotdog about in it.
+// In a game started from there, and on a server with one lobby for everybody, it is that game's lobby: the header ("Waiting for game", players in the lobby, the next game), the next
 // game (mode and map, chosen apart, which the lobby's leader chooses, or mode= and map= in the leader's address), each player's name and
 // colour, the ready queue, the text chat and the voice chat. index.html loads this only in multiplayer.
 // It talks to the game server over a WebSocket of its own, beside the game's: at the server's address with the path /lobby
@@ -25,9 +27,20 @@ export const sides=roster=>{const out=[];for(const side of [0,1]){out.push({head
  const rest=roster.members.filter(member=>member.side!==0&&member.side!==1);if(rest.length){out.push({head:'Arriving',side:null,bots:0});for(const member of rest)out.push({member})}return out};
 const swatch=name=>SWATCH[COLOURS.includes(name)?name:'red'];
 const two=n=>String(n).padStart(2,'0');
+/** The fridge and its games (the server's hub.rs). Everybody arrives in the fridge (the hall: a roster whose `room` says `hall`), walks about there and
+ * talks, and starts a game or joins one of those its roster lists (`games`); a game's own lobby is as it always was, with a way back to the fridge.
+ * A server with one lobby for everybody (--one-game) says nothing of rooms, and the page shows that lobby as it always did. */
+export const inHall=roster=>!!roster?.room?.hall;
+/** A game of the fridge's list in two lines, and whether it has no place left: its name; then its mode, its map, how many are in it and what it is doing. */
+export const gameText=game=>{const n=Number(game?.players)||0,most=Number(game?.capacity)||5,doing=game?.stage==='Lobby'?'getting ready':game?.stage==='Opening'?'the fridge opens':'round in progress';
+ return {title:String(game?.name??''),detail:`${MODE_NAME[game?.mode]??'Siege'} · ${String(game?.map??'')} · ${two(n)} / ${two(most)} · ${doing}`,full:n>=most}};
+/** Voice is one connection to every other page in the same place, so it is for a few: with more than VOICE_MOST people there, nobody is connected (the chat still works). */
+export const VOICE_MOST=8;
+export const voiceCrowded=roster=>(roster?.members??[]).filter(m=>m.voice).length>VOICE_MOST;
 /** The numbers line under the heading: players in the lobby out of the places there are, then what is happening. */
 export const header=roster=>{const members=roster?.members??[],count=`${two(members.length)} / ${two(roster?.capacity??5)}`;
  if(!members.length)return `${count} · connecting`;
+ if(inHall(roster)){const n=roster.games?.length??0;return `${count} in the fridge · ${n?`${n} game${n>1?'s':''} to join`:'no game yet: start one'}`}
  if(roster.stage==='Opening')return `${count} · the fridge opens`;
  if(roster.stage!=='Lobby')return `${count} · round in progress`;
  if(roster.countdown!=null)return `${count} · starting in ${roster.countdown}`;
@@ -151,7 +164,12 @@ export function replayRow(doc,entry){const row=doc.createElement('li'),words=doc
 
 const TEMPLATE=`
 <aside class="lobby" id="lobby" aria-label="Lobby" hidden>
- <section class="lobby-game" aria-label="Next game">
+ <section class="lobby-games" id="lobby-games" aria-label="Games" hidden>
+  <p class="eyebrow">Games</p>
+  <ol class="lobby-game-list" id="lobby-game-list"></ol>
+  <div class="lobby-start"><input id="lobby-game-name" type="text" maxlength="16" autocomplete="off" spellcheck="false" placeholder="Name it (optional)" aria-label="Name of your game"><button id="lobby-create" type="button">Start a game</button></div>
+ </section>
+ <section class="lobby-game" id="lobby-next-game" aria-label="Next game">
   <p class="eyebrow game-title">Next game <span class="lobby-chooser" id="lobby-chooser"></span></p>
   <div class="lobby-row"><span>Mode</span><div class="lobby-modes" id="lobby-modes" role="radiogroup" aria-label="Game mode"></div></div>
   <div class="lobby-row"><span>Map</span><div class="lobby-pick"><select id="lobby-map" aria-label="Map"></select><span class="look" id="lobby-look"></span></div></div>
@@ -166,16 +184,17 @@ const TEMPLATE=`
  <p class="eyebrow queue-title">Ready queue</p>
  <ol class="lobby-queue" id="lobby-queue"></ol>
  <button id="lobby-ready" type="button" disabled>Loading the kitchen…</button>
+ <button id="lobby-leave" type="button" hidden>Back to the fridge</button>
  <div class="lobby-voice"><button id="lobby-mic" type="button" disabled>Microphone off</button><label><input id="lobby-ptt" type="checkbox"> Push to talk (hold V)</label></div>
  <p class="lobby-note" id="lobby-note" role="status"></p>
  <details class="lobby-replays" id="lobby-replays"><summary>Replays</summary><ol class="lobby-replay-list" id="lobby-replay-list"></ol></details>
- <p class="hint">ENTER chat · V talk · move the mouse to look around</p>
- <p class="lobby-legal">GPL-3.0-only · <a href="THIRD_PARTY_LICENSES.html" target="_blank" rel="noopener">Licences and source</a></p>
+ <p class="hint" id="lobby-hint">ENTER chat · V talk · move the mouse to look around</p>
+ <p class="lobby-legal"><a href="?play">Play alone</a> · GPL-3.0-only · <a href="THIRD_PARTY_LICENSES.html" target="_blank" rel="noopener">Licences and source</a></p>
 </aside>
 <section class="chat" id="chat" aria-label="Chat" hidden>
  <div class="chat-voices" id="chat-voices"></div>
  <div class="chat-log" id="chat-log" role="log" aria-live="polite"></div>
- <form class="chat-form" id="chat-form" hidden><input id="chat-input" type="text" maxlength="400" autocomplete="off" placeholder="Say something · Enter sends · Esc closes" aria-label="Chat message"></form>
+ <form class="chat-form" id="chat-form" hidden><input id="chat-input" type="text" maxlength="400" autocomplete="off" placeholder="Say something · Enter sends · Esc closes · /fridge leaves a game" aria-label="Chat message"></form>
  <p class="chat-hint" id="chat-hint">ENTER to chat</p>
 </section>`;
 const remember=(key,value)=>{try{if(value===undefined)return localStorage.getItem(`hotdog.${key}`);localStorage.setItem(`hotdog.${key}`,value)}catch{}return null};
@@ -215,13 +234,23 @@ export function start(server){
  titanBox.addEventListener('change',()=>{const v=titanBox.value;send({type:'choose',titan:TITAN_PICKS.includes(v)?v:Number(v)});canvas.focus()});titanBox.addEventListener('keydown',event=>event.stopPropagation());
  // The address may ask for a game (mode= and map=, outside a sandbox): chosen once, as soon as this page leads the lobby, before a countdown.
  let want=asked(location.search);
- const follow=()=>{if(!want||me==null||roster?.leader!==me||roster.stage!=='Lobby'||roster.countdown!=null)return;for(const message of choosing(want,roster.choice))send(message);want=null};
+ let started=false;
+ const follow=()=>{if(want&&me!=null&&inHall(roster)&&!started&&mine()?.player!=null){started=true;send({type:'game',action:'create'});return}
+  if(!want||me==null||roster?.leader!==me||roster.stage!=='Lobby'||roster.countdown!=null)return;for(const message of choosing(want,roster.choice))send(message);want=null};
  let lastOptions='';
  let naming=0;const sendName=()=>{clearTimeout(naming);const name=nameBox.value.trim();if(!name||name===mine()?.name)return;wanted.name=name;remember('name',name);send({type:'profile',name})};
  nameBox.addEventListener('input',()=>{clearTimeout(naming);naming=setTimeout(sendName,600)});nameBox.addEventListener('blur',()=>{sendName();paint()});
  nameBox.addEventListener('keydown',event=>{event.stopPropagation();if(event.key==='Enter'||event.key==='Escape'){event.preventDefault();nameBox.blur();canvas.focus()}});
  nameBox.addEventListener('keyup',event=>event.stopPropagation());
  readyButton.addEventListener('click',()=>{const m=mine();if(m)send({type:'ready',ready:!m.ready});canvas.focus()});
+ // ----- The fridge's games: one is started (named, or after whoever starts it) or joined from the fridge, and left for the fridge again.
+ const gamesBox=$('lobby-games'),gameList=$('lobby-game-list'),gameName=$('lobby-game-name'),createButton=$('lobby-create'),leaveButton=$('lobby-leave'),nextGameBox=$('lobby-next-game'),queueTitle=panel.querySelector('.queue-title'),hint=$('lobby-hint');
+ const create=()=>{send({type:'game',action:'create',...(gameName.value.trim()?{name:gameName.value.trim()}:{})});gameName.value='';canvas.focus()};
+ createButton.addEventListener('click',create);leaveButton.addEventListener('click',()=>{send({type:'game',action:'leave'});canvas.focus()});
+ gameName.addEventListener('keydown',event=>{event.stopPropagation();if(event.key==='Enter'){event.preventDefault();create()}else if(event.key==='Escape'){event.preventDefault();gameName.blur();canvas.focus()}});
+ gameName.addEventListener('keyup',event=>event.stopPropagation());
+ gameList.addEventListener('click',event=>{const b=event.target.closest('button[data-game]');if(b&&!b.disabled){send({type:'game',action:'join',id:Number(b.dataset.game)});canvas.focus()}});
+ let lastGames='',room=null;
  // ----- Replays: the server's recorded matches, listed when the list is opened (newest first), each watched with ?replay=.
  const replaysBox=$('lobby-replays'),replayList=$('lobby-replay-list');
  replaysBox.addEventListener('toggle',()=>{if(!replaysBox.open)return;replayList.replaceChildren();const wait=document.createElement('li');wait.className='replay-note';wait.textContent='Asking the server…';replayList.append(wait);
@@ -234,7 +263,8 @@ export function start(server){
   setTimeout(()=>{row.classList.add('old');setTimeout(()=>row.classList.add('gone'),700)},14000);if(near)log.scrollTop=log.scrollHeight};
  const openChat=()=>{if(typing())return;relock=document.pointerLockElement===canvas;if(relock)document.exitPointerLock();form.hidden=false;chat.classList.add('open');input.value='';input.focus();log.scrollTop=log.scrollHeight};
  const closeChat=()=>{if(!typing())return;form.hidden=true;chat.classList.remove('open');input.blur();canvas.focus();if(relock){try{const asked=canvas.requestPointerLock();asked?.catch?.(()=>{})}catch{}}relock=false};
- form.addEventListener('submit',event=>{event.preventDefault();const text=input.value.trim();if(text)send({type:'chat',text});closeChat()});
+ // (`/fridge` in the chat leaves a game for the fridge at any time: during a round the panel with the button for it is put away.)
+ form.addEventListener('submit',event=>{event.preventDefault();const text=input.value.trim();if(/^\/(fridge|leave)$/i.test(text))send({type:'game',action:'leave'});else if(text)send({type:'chat',text});closeChat()});
  input.addEventListener('keydown',event=>{event.stopPropagation();if(event.key==='Escape'){event.preventDefault();closeChat()}});
  input.addEventListener('keyup',event=>event.stopPropagation());input.addEventListener('blur',()=>setTimeout(()=>{if(document.activeElement!==input)closeChat()},0));
  // (The sandbox's tuning panel, tune.js, and the graphics menus on the frame-rate line keep their keys too.)
@@ -285,21 +315,30 @@ export function start(server){
    else if(data.description?.type==='answer'&&peer?.offering){await peer.pc.setRemoteDescription(data.description);for(const c of peer.pending.splice(0))await peer.pc.addIceCandidate(c)}
    else if(data.candidate&&peer){if(peer.pc.remoteDescription)await peer.pc.addIceCandidate(data.candidate);else peer.pending.push(data.candidate)}
   }catch(error){console.warn('Voice signalling failed',error)}}
- const mesh=()=>{if(!rtc||me==null||!roster)return;const others=roster.members.filter(m=>m.id!==me&&m.voice);
+ const mesh=()=>{if(!rtc||me==null||!roster)return;const others=voiceCrowded(roster)?[]:roster.members.filter(m=>m.id!==me&&m.voice);
   for(const id of [...peers.keys()])if(!others.some(m=>m.id===id))drop(id);
   for(const m of others)if(!peers.has(m.id)&&me>m.id)connect(m.id,true)};
 
  // ----- What is on the page.
- const view=()=>{const m=mine();if(!roster||!m)return 'lobby';if(m.waiting||m.player==null)return 'lobby';return roster.stage==='Lobby'?'lobby':roster.stage==='Opening'?'opening':'round'};
+ const view=()=>{const m=mine();if(!roster||!m)return 'lobby';if(inHall(roster))return 'hall';if(m.waiting||m.player==null)return 'lobby';return roster.stage==='Lobby'?'lobby':roster.stage==='Opening'?'opening':'round'};
  let lastQueue='',lastView='';
  function paint(){const m=mine(),now=view();document.body.dataset.lobby=now;mission.hidden=true;
   chapter.hidden=now==='round';chapter.classList.add('lobby-header');
-  title.textContent=!roster?'Waiting for game':now==='opening'?'The fridge opens':m?.waiting?'Round in progress':'Waiting for game';
+  const hall=now==='hall';
+  title.textContent=!roster?'Waiting for game':hall?'The fridge':now==='opening'?'The fridge opens':m?.waiting?'Round in progress':'Waiting for game';
   step.textContent=notice||header(roster)+(m?.waiting?' · you join the next one':'');
-  panel.hidden=now!=='lobby'||!roster;chat.hidden=!roster;chat.classList.toggle('round',now==='round');if(now!==lastView){lastView=now;log.scrollTop=log.scrollHeight}
+  panel.hidden=(now!=='lobby'&&!hall)||!roster;
+  // In the fridge: the games to join and a button to start one, in place of the next game and the ready button; in a game started from it, the way back.
+  gamesBox.hidden=!hall;nextGameBox.hidden=hall;readyButton.hidden=hall;leaveButton.hidden=hall||!roster?.room;queueTitle.textContent=hall?'In the fridge':'Ready queue';
+  hint.textContent=hall?'WASD walk · click to look, ESC frees the mouse · ENTER chat · V talk':'ENTER chat · V talk · move the mouse to look around';
+  if(hall){const games=roster.games??[],key=JSON.stringify(games);if(key!==lastGames){lastGames=key;gameList.replaceChildren(...games.map(game=>{const row=document.createElement('li'),words=document.createElement('span'),name=document.createElement('b'),detail=document.createElement('i'),join=document.createElement('button'),{title:t,detail:d,full}=gameText(game);
+    row.className='game';name.textContent=t;detail.textContent=d+(game.host?` · ${game.host}`:'');words.append(name,detail);join.type='button';join.dataset.game=String(game.id);join.textContent=full?'Full':'Join';join.disabled=full;row.append(words,join);return row}));
+    if(!games.length){const none=document.createElement('li');none.className='game-note';none.textContent='Nobody has started a game yet.';gameList.append(none)}}
+   createButton.disabled=!m}else lastGames='';
+chat.hidden=!roster;chat.classList.toggle('round',now==='round');if(now!==lastView){lastView=now;log.scrollTop=log.scrollHeight}
   if(m&&document.activeElement!==nameBox&&nameBox.value!==m.name)nameBox.value=m.name;
   for(const b of pickers){const on=m?.color===b.dataset.colour;b.classList.toggle('on',on);b.setAttribute('aria-checked',String(on))}
-  const forts=roster?.mode==='forts';teamRow.hidden=!forts;modeLine.hidden=!roster;document.body.dataset.mode=roster?.mode??'';
+  const forts=roster?.mode==='forts'&&!hall;teamRow.hidden=!forts;modeLine.hidden=!roster||hall;document.body.dataset.mode=roster?.mode??'';
   for(const b of teamButtons){const on=(m?.team??'auto')===b.dataset.team;b.classList.toggle('on',on);b.setAttribute('aria-checked',String(on));b.disabled=!m}
   modeLine.textContent=modeText(roster);
   // The next game. Only the leader's controls work, and only in the lobby before the countdown; everyone sees what is chosen and who chooses.
@@ -313,15 +352,15 @@ export function start(server){
   if(titan){const choices=titanOptions(roster,me),k=JSON.stringify(choices);if(k!==lastTitan&&document.activeElement!==titanBox){lastTitan=k;titanBox.replaceChildren(...choices.map(o=>{const option=document.createElement('option');option.value=o.value;option.textContent=o.text;return option}))}
    if(document.activeElement!==titanBox)titanBox.value=titanValue(roster,me);titanBox.disabled=!can;titanBox.title=can?'Choose who is the titan':'The leader chooses who is the titan'}
   chooser.replaceChildren(...(leader?[crown(),document.createTextNode(leading?(open?'you choose':'you chose'):`${leader.name} chooses`)]:[document.createTextNode(roster?'the first one seated chooses':'')]));
-  next.hidden=!roster||now==='round';next.replaceChildren();if(choice){const what=document.createElement('b');what.textContent=nextGame(roster,now!=='lobby'||roster.stage!=='Lobby');next.append(what);
+  next.hidden=!roster||now==='round'||hall;next.replaceChildren();if(choice){const what=document.createElement('b');what.textContent=nextGame(roster,now!=='lobby'||roster.stage!=='Lobby');next.append(what);
    if(leader&&now==='lobby'){const by=document.createElement('span');by.className='by';by.append(' · ',crown(),document.createTextNode(leader.name));next.append(by)}}
   readyButton.disabled=!m||m.player==null||m.waiting||roster.stage!=='Lobby';readyButton.classList.toggle('on',!!m?.ready);
   readyButton.textContent=!m||m.player==null?'Loading the kitchen…':m.waiting?'Round in progress · you join the next one':m.ready?(roster.countdown!=null?`Starting in ${roster.countdown} · cancel`:'Ready · waiting for the others'):'Ready';
   micButton.disabled=!secure;micButton.textContent=!secure?'Microphone unavailable':!track?'Turn the microphone on':muted?'Unmute':ptt.checked?(held?'Talking…':'Hold V to talk'):'Mute';micButton.classList.toggle('on',live());
   ptt.disabled=!secure;
-  note.textContent=!secure?'Voice needs the page opened over https or from localhost.'+(rtc?' You can still hear the others and use the chat.':' The chat still works.'):micError||(!rtc?'This browser has no voice chat. The chat still works.':'');
+  note.textContent=rtc&&voiceCrowded(roster)?`Voice is for ${VOICE_MOST} or fewer in one place: start a game to talk there. The chat reaches everybody here.`:!secure?'Voice needs the page opened over https or from localhost.'+(rtc?' You can still hear the others and use the chat.':' The chat still works.'):micError||(!rtc?'This browser has no voice chat. The chat still works.':'');
   // The ready queue, in the order people arrived, and its short form beside the chat during a round.
-  const shape=JSON.stringify([roster?.members,roster?.stage,roster?.bots,roster?.leader,roster?.mode==='titan'?roster.titan:null,me,[...peers].map(([id,p])=>[id,p.pc.connectionState])]);if(shape===lastQueue)return;lastQueue=shape;
+  const shape=JSON.stringify([hall,roster?.members,roster?.stage,roster?.bots,roster?.leader,roster?.mode==='titan'?roster.titan:null,me,[...peers].map(([id,p])=>[id,p.pc.connectionState])]);if(shape===lastQueue)return;lastQueue=shape;
   queue.replaceChildren();voices.replaceChildren();
   for(const entry of forts?sides(roster):(roster?.members??[]).map(member=>({member}))){
    if(entry.head){const head=document.createElement('li'),dot=document.createElement('span'),name=document.createElement('b'),bots=document.createElement('span');head.className='team-head';dot.className='team-dot';dot.style.background=entry.side==null?'transparent':TEAM_COLOUR[entry.side];
@@ -329,7 +368,7 @@ export function start(server){
    const member=entry.member,row=document.createElement('li'),tint=document.createElement('span'),name=document.createElement('b'),meter=document.createElement('span'),status=document.createElement('span');
    const playing=roster.stage!=='Lobby'&&roster.stage!=='Opening'&&member.player!=null&&!member.waiting;row.className=`member${member.ready&&!playing?' ready':''}${member.id===me?' me':''}`;row.dataset.id=member.id;tint.className='swatch';tint.style.background=swatch(member.color);tint.title=member.color??'';
    name.textContent=member.name;meter.className=`meter ${member.mic}`;meter.dataset.id=member.id;meter.title=member.mic==='live'?'microphone on':member.mic==='muted'?'muted':'no microphone';
-   status.className='status';status.textContent=member.player==null?'loading':member.waiting?'next round':playing?'playing':member.ready?'READY':'not ready';row.append(tint,name);
+   status.className='status';status.textContent=member.player==null?'loading':hall?'':member.waiting?'next round':playing?'playing':member.ready?'READY':'not ready';row.append(tint,name);
    if(member.id===roster.leader){row.classList.add('leader');row.append(crown())}
    if(roster.mode==='titan'&&roster.titan&&(roster.titan.player!=null?member.player===roster.titan.player:member.id===roster.titan.member)){const tag=document.createElement('span');tag.className='status titan';tag.textContent='TITAN';row.classList.add('titan');row.append(tag)}
    row.append(meter);
@@ -350,7 +389,7 @@ export function start(server){
    switch(message.type){
     case 'welcome':if(everWelcome&&message.token!==token){closed=true;socket.close();fail('The connection was lost: reload the page to rejoin');return}
      everWelcome=true;me=message.id;token=message.token;giveToken(token);if(!log.children.length)for(const old of message.history??[])say(old);if(micState!=='none')send({type:'mic',state:micState});break;
-    case 'roster':roster=message;mesh();paint();follow();break;
+    case 'roster':{const now=message.room??null;if(now&&room&&now.id!==room.id)say({type:'system',text:now.hall?'You are back in the fridge':`You are in ${String(now.name??'a game')}`});room=now;roster=message;mesh();paint();follow();break}
     case 'chat':case 'system':case 'notice':say(message);break;
     case 'voice':levels.set(message.id,Number(message.level)||0);meters();break;
     case 'signal':signalled(message.from,message.data??{});break;
@@ -361,7 +400,7 @@ export function start(server){
  paint();open();microphone();
 
  // For tools and checks.
- Object.assign(api,{setReady:ready=>send({type:'ready',ready:!!ready}),setTeam:team=>send({type:'team',team:String(team)}),choose:asked=>send({type:'choose',...asked}),say:text=>send({type:'chat',text:String(text)}),profile:change=>send({type:'profile',...change}),openChat,closeChat,
+ Object.assign(api,{setReady:ready=>send({type:'ready',ready:!!ready}),setTeam:team=>send({type:'team',team:String(team)}),choose:asked=>send({type:'choose',...asked}),game:(action,more)=>send({type:'game',action:String(action),...more}),say:text=>send({type:'chat',text:String(text)}),profile:change=>send({type:'profile',...change}),openChat,closeChat,
   state:()=>({me,view:view(),roster,mic:micState,secure,rtc,level,levels:Object.fromEntries(levels),peaks:Object.fromEntries(peaks),lines:[...log.children].map(row=>row.textContent),peers:Object.fromEntries([...peers].map(([id,p])=>[id,{connection:p.pc.connectionState,ice:p.pc.iceConnectionState,playing:!p.audio.paused}]))}),
   stats:async()=>{const out={};for(const [id,p] of peers){const entry={connection:p.pc.connectionState,received:0,sent:0};for(const s of (await p.pc.getStats()).values()){if(s.type==='inbound-rtp'&&s.kind==='audio')entry.received+=s.bytesReceived??0;if(s.type==='outbound-rtp'&&s.kind==='audio')entry.sent+=s.bytesSent??0}out[id]=entry}return out}});
  return api}

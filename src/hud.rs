@@ -818,6 +818,12 @@ pub struct Hud {
     alive: HashMap<u32, bool>,
     phase: &'static str,
     round: (u32, u32),
+    /// The map the last frame heard was of: on another (the next round's, or another game's: the fridge and its games,
+    /// crates/server hub.rs) nobody was alive before, so nobody has died.
+    map: String,
+    /// Until when (the feed's clock) nobody is counted as having died: for a moment after another map, whose first
+    /// frame may come after the old one's hotdogs were last heard of.
+    settling: f32,
     infected: bool,
     bacon: bool,
     pub feed: Vec<Kill>,
@@ -860,14 +866,23 @@ impl Hud {
         let forts = g.fort.is_some();
         let phase = g.phase_name();
         let round = (g.feast.round, g.fort.as_ref().map_or(0, |f| f.match_no));
-        let fresh = round != self.round || (phase != self.phase && matches!(phase, "Warmup" | "Build"));
+        let moved = g.feast.level.map.name != self.map;
+        let fresh = moved || round != self.round || (phase != self.phase && matches!(phase, "Warmup" | "Build"));
         if fresh {
             self.alive.clear();
             self.round = round;
         }
+        if moved {
+            // (The first map heard of is no move.)
+            if !self.map.is_empty() {
+                self.feed.clear();
+                self.settling = now + 1.5;
+            }
+            self.map = g.feast.level.map.name.clone();
+        }
         for p in &g.roster {
             let was = self.alive.insert(p.id, p.alive);
-            if was == Some(true) && !p.alive {
+            if was == Some(true) && !p.alive && now >= self.settling {
                 let mut line = kill(p, &g.roster, forts, colours);
                 // Kung Fu credits a KO to whoever did the victim the most harm (interface.md): the feed shows that one.
                 let credit = g.kungfu.as_ref().and_then(|v| v.events.iter().rev().find(|e| e.kind == Some(kitchen_sim::kungfu::EventKind::Ko) && e.to == p.id)).map(|e| e.by);

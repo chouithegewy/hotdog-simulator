@@ -74,7 +74,8 @@ dist_cpu() {
 
 # The assets the game loads, as paths under assets/: every file that src/ names by its asset path (the sounds, the
 # shaders, any GLB model, the package label), every food texture of the kind the build loads (src/hotdog.rs: PNG
-# natively, WebP in a browser) and every map (the server's lobby lists them; a browser fetches some). Not packaged:
+# natively, WebP in a browser), every map (the server's lobby lists them; a browser fetches some) and the fridge the
+# server's players arrive in (assets/hall). Not packaged:
 # the original MP3 downloads (nothing plays them: tools/build_kungfu_user_sounds.py cut them into
 # assets/audio/kungfu/), sounds only the C interface names, and assets/models/ (not loaded). The breakfast intro's
 # people are made in code (src/human/) and need no file: every package has the intro.
@@ -87,7 +88,7 @@ dist_asset_list() {
       [ -f "assets/$file" ] || continue
       echo "$file"
     done
-  for file in assets/materials/food/*."$texture" assets/maps/*.json; do echo "${file#assets/}"; done
+  for file in assets/materials/food/*."$texture" assets/maps/*.json assets/hall/*.json; do echo "${file#assets/}"; done
 }
 
 # Copies the assets into DEST (a package's assets/ folder), with the notes on the ones that are not the project's own.

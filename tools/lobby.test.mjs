@@ -4,7 +4,7 @@
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
-import {line,SWATCH,COLOURS,header,sides,WISHES,nextGame,options,holds,MODES,MODE_NAME,modeText,asked,choosing,CARDS_MAP,KUNGFU_MAP,TITAN_MAP,ownMap,TITAN_PICKS,titanOptions,titanValue,titanText,replayText,replayRow,replayHref,replayLength,trailNote,trailLine,TRAIL,replayStart,lightAddress,fullAddress,replayTrouble,REPLAY_GUARD,REPLAY_RECENT} from '../lobby.js';
+import {line,SWATCH,COLOURS,header,sides,WISHES,nextGame,options,holds,MODES,MODE_NAME,modeText,asked,choosing,CARDS_MAP,KUNGFU_MAP,TITAN_MAP,ownMap,TITAN_PICKS,titanOptions,titanValue,titanText,replayText,replayRow,replayHref,replayLength,trailNote,trailLine,TRAIL,replayStart,lightAddress,fullAddress,replayTrouble,REPLAY_GUARD,REPLAY_RECENT,inHall,gameText,VOICE_MOST,voiceCrowded} from '../lobby.js';
 
 test('the page shows names and chat as text, never as markup',()=>{
  // A stand-in for the document: elements only take text, classes and children, as the real ones are used.
@@ -221,4 +221,16 @@ test('alone with no map named, a mode that needs its own map gets it', () => {
  assert.deepEqual(['forts','titan','siege','ffa','cards','kungfu',null,undefined,'toString'].map(ownMap),['pillow-fort','titans-kitchen','','','','kung-fu-dojo','','','']);
  // The files are there, and are made for those modes.
  for(const mode of ['forts','kungfu','titan']){const map=JSON.parse(readFileSync(new URL(`../assets/maps/${ownMap(mode)}.json`,import.meta.url),'utf8'));assert.equal(map.mode,mode)}
+});
+test('the fridge: the header counts who is there and the games to join, a game is listed in two lines, and voice is for a few',()=>{
+ const members=n=>Array.from({length:n},(_,i)=>({id:i+1,name:`P${i}`,voice:true,player:i+1})),hall={room:{id:0,name:'The fridge',hall:true},stage:'Fight',capacity:64,members:members(3),games:[]};
+ assert.equal(inHall(hall),true);assert.equal(inHall({room:{id:2,name:'x',hall:false}}),false);assert.equal(inHall({members:[]}),false,'a server with one lobby says nothing of rooms');
+ assert.equal(header(hall),'03 / 64 in the fridge · no game yet: start one');
+ assert.equal(header({...hall,games:[{id:1}]}),'03 / 64 in the fridge · 1 game to join');
+ assert.equal(header({...hall,games:[{id:1},{id:2}]}),'03 / 64 in the fridge · 2 games to join');
+ assert.equal(header({...hall,members:[]}),'00 / 64 · connecting');
+ assert.deepEqual(gameText({id:1,name:'Siege night',mode:'siege',map:'Counter Siege',stage:'Lobby',players:1,capacity:5}),{title:'Siege night',detail:'Siege · Counter Siege · 01 / 05 · getting ready',full:false});
+ assert.deepEqual(gameText({id:2,name:'<b>',mode:'ffa',map:'Random map',stage:'FreeForAll',players:5,capacity:5}),{title:'<b>',detail:'Free For All · Random map · 05 / 05 · round in progress',full:true});
+ assert.equal(gameText({stage:'Opening'}).detail,'Siege ·  · 00 / 05 · the fridge opens');
+ assert.equal(voiceCrowded({members:members(VOICE_MOST)}),false);assert.equal(voiceCrowded({members:members(VOICE_MOST+1)}),true);assert.equal(voiceCrowded(null),false);
 });

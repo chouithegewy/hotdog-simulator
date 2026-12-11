@@ -528,11 +528,11 @@ One program serves everything, on one port: the page, both browser builds and th
 
 ```sh
 cargo build --release --manifest-path crates/server/Cargo.toml
-crates/server/target/release/hotdog-server                    # this machine only: http://localhost:8137/?mp
-crates/server/target/release/hotdog-server --host 0.0.0.0     # the network: http://HOST:8137/?mp
+crates/server/target/release/hotdog-server                    # this machine only: http://localhost:8137/
+crates/server/target/release/hotdog-server --host 0.0.0.0     # the network: http://HOST:8137/
 ```
 
-Players open `http://HOST:8137/?mp`, where HOST is the machine's LAN or VPN address; the page connects to the game at `ws://HOST:8137/ws` and to its lobby at `ws://HOST:8137/lobby` by itself (`wss://` when the page is https). Natively:
+Players open `http://HOST:8137/` (the bare address is the game online: see [the fridge and its games](#the-fridge-and-its-games); `?play` is the game alone), where HOST is the machine's LAN or VPN address; the page connects to the game at `ws://HOST:8137/ws` and to its lobby at `ws://HOST:8137/lobby` by itself (`wss://` when the page is https). Natively:
 
 ```sh
 ./target-native/x86_64-unknown-linux-gnu/release/hotdog-simulator --skip-intro --connect HOST:8137
@@ -561,6 +561,18 @@ sudo loginctl enable-linger "$USER"             # keep it running while nobody i
 ```
 
 After a new build, `systemctl --user restart hotdog-server`.
+
+### The fridge and its games
+
+Whoever opens the server's address arrives **in the fridge**, with everybody else who is online: up to 64 hotdogs at their own size inside it (`assets/hall/the-fridge.json`, made by `tools/the-fridge.mjs`: white walls, the bottom shelf for a floor and a glass shelf a step up, reached by a wedge of cheese and a stick of butter, among cartons, jars and bottles, with a few tins and a plate to knock about). There they walk about, talk in the chat, and squirt each other without anybody being hurt (it is played by `Rules::hall`: the sandbox's Free For All with no bots, nobody hurt and rounds that never run out). The page's panel lists the **games** there are (each with its name, mode, map, how many are in it and what it is doing) with a Join button, and has **Start a game**: a game is a lobby of its own, of five seats, exactly as [the lobby](#the-lobby) below describes, led by whoever started it (who chooses its mode and map), with its own chat and voice. From a game's lobby **Back to the fridge** leaves it; a game nobody is left in is gone, and the server holds 24 at once. A full game takes nobody else, and somebody who joins one during a round waits in its fridge for the next, as ever.
+
+- **The address.** A bare address on a game server is given `?mp` by the page (it asks the server's `/status`, which says `fridge`); `?play`, `?demo`, a `?map=` or `?mode=` alone and every other address are what they were. `?mp&mode=ffa&map=toaster-alley` arrives in the fridge, starts a game and chooses that for it.
+- **Voice** is one connection to every other page in the same place, so it is for eight people or fewer: in a fridge fuller than that nobody is connected (the page says so) and the chat carries the talk; in a game there are never more than five. Across the internet it still needs a relay the server does not have (see Voice chat below).
+- **A client without a page** (the native one, a Quest) cannot start or join a game, so it is put straight into a game that is waiting in its lobby with a seat free, or one made for it.
+- **Leaving during a round**: the panel with Back to the fridge is put away while a round is played, so `/fridge` typed in the chat (Enter) does the same at any time.
+- **One lobby for everybody**, as the server was before: `hotdog-server --one-game` (and `--demo` has no fridge either).
+
+The server keeps every game in one loop (`crates/server/src/hub.rs`: a `Room` each, the fridge first), moves a player's lobby socket and game socket from room to room together, and tells the game its new map as it does when a round starts on another. `/status` says `fridge`, how many `games` there are, and everybody playing (`humans`).
 
 ### The lobby
 

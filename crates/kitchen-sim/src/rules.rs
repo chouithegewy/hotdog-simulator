@@ -221,6 +221,9 @@ pub struct Rules {
     /// places nobody plays.
     pub hotdogs: Option<usize>,
     pub sandbox: bool,
+    /// The fridge everyone online meets in (`hall`, the server's: `Rules::hall`): the sandbox's Free For All with no
+    /// bots and nobody hurt, as many places as `hotdogs` says. It only changes what the game calls itself.
+    pub hall: bool,
     /// The sandbox's loadout for a person's hotdog (empty: the usual guns).
     pub weapons: Vec<usize>,
     pub ammo: bool,
@@ -267,6 +270,7 @@ impl Rules {
         if !rules.sandbox {
             return rules;
         }
+        rules.hall = get("hall").is_some_and(yes);
         if let Some(list) = get("weapons").or(get("weapon")) {
             for name in list.split([',', '+', ' ']).filter(|n| !n.is_empty()) {
                 if name == "all" {
@@ -304,6 +308,9 @@ impl Rules {
         let mut out = vec![];
         if self.sandbox {
             out.push("sandbox".to_string());
+        }
+        if self.hall && self.sandbox {
+            out.push("hall".to_string());
         }
         if let Some(mode) = self.mode() {
             out.push(format!("mode={}", mode.name()));
@@ -355,6 +362,12 @@ impl Rules {
     pub fn of(mode: Option<Mode>) -> Rules {
         let is = |m: Mode| mode == Some(m);
         Rules { siege: is(Mode::Siege), forts: is(Mode::Forts), ffa: is(Mode::Ffa), finite_ammo: is(Mode::Ffa), cards: is(Mode::Cards), kungfu: is(Mode::KungFu), titan: is(Mode::Titan), ..Default::default() }
+    }
+    /// The fridge everyone online meets in, with `places` hotdogs (2 to HOTDOGS_MOST): the sandbox's Free For All (no
+    /// lobby, no clock, no end, everyone who arrives plays at once) with no bots, where nobody is hurt and rounds never
+    /// run out.
+    pub fn hall(places: usize) -> Rules {
+        Rules { hall: true, sandbox: true, god: true, ammo: true, finite_ammo: false, bots: Some(0), hotdogs: Some(places.clamp(2, HOTDOGS_MOST)), ..Rules::of(Some(Mode::Ffa)) }
     }
     /// The rules of a game of `mode` on `map`: as `of`, but naming no mode where it is the one the map was made for, so
     /// that a game in a map's own mode says what it always did (an empty line for a siege or Forts).
@@ -415,6 +428,9 @@ impl Rules {
                 true => "SANDBOX: KUNG FU. NO CLOCK, NO END.".into(),
                 false => format!("KUNG FU. HANDS AND FEET ONLY. FIRST TO {} KOS, OR THE MOST IN {} MINUTES.", crate::kungfu::KOS, crate::kungfu::TIME as u32 / 60),
             };
+        }
+        if self.hall {
+            return "THE FRIDGE. START A GAME OR JOIN ONE. NOBODY GETS HURT IN HERE.".into();
         }
         match (self.sandbox, self.ffa) {
             (true, true) => "SANDBOX: FREE FOR ALL. NO CLOCK, NO END.".into(),
@@ -962,6 +978,22 @@ mod tests {
         assert!(s.player(2).unwrap().hp <= 100. - PLAYER_DAMAGE[2] + 1e-3, "a bot is hurt");
     }
 
+    #[test]
+    fn the_hall_is_a_free_for_all_without_bots_where_nobody_is_hurt_and_its_rules_are_written_back_the_same() {
+        let rules = Rules::hall(24);
+        assert_eq!(rules.text(), "sandbox hall mode=ffa hotdogs=24 ammo=inf god bots=0");
+        assert_eq!(Rules::parse(&rules.text()), rules);
+        assert!(!rules.ends() && rules.unlimited() && rules.banner().starts_with("THE FRIDGE"));
+        assert!(!Rules::parse("hall mode=ffa").hall, "only the sandbox has a hall");
+        // One person and no bots: the rest of the places are empty, and nothing hurts whoever is there.
+        let mut s = siege(&rules.text());
+        assert_eq!(s.players.len(), 24);
+        run(&mut s, 1.);
+        assert_eq!(s.players.iter().filter(|p| p.alive).map(|p| p.id).collect::<Vec<_>>(), vec![1]);
+        s.hurt(1, 500.);
+        run(&mut s, 0.1);
+        assert!(s.player(1).unwrap().alive && s.player(1).unwrap().hp > 0.);
+    }
     #[test]
     fn the_sandbox_respawns_at_the_start_or_where_it_fell_and_benches_bots_beyond_the_count() {
         let mut s = siege("sandbox bots=2 botmode=idle");

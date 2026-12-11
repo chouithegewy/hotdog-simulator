@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 David Nunes-Childs
-//! The game loop: one task owns the lobby, its game and every socket's place in them, so nothing is shared and
+//! The game loop: one task owns the lobbies, their games and every socket's place in them, so nothing is shared and
 //! nothing is locked. Sockets (transport.rs) hand it what they receive as events; it answers through each socket's
 //! outbox.
 //!
@@ -45,10 +45,21 @@
 //! running on does not change it: `at` and `of` say when it began and how long it takes). Not in Kung Fu or at the card
 //! table, which have no guns. A reload is asked for in a command (`button::RELOAD`).
 //!
+//! **The fridge and its games.** A server holds rooms (`Room`), each a lobby with its game, all stepped by this one
+//! loop; a socket is in one room at a time. Everybody arrives in the first: the fridge (the hall: lobby.rs), where up
+//! to `lobby::HALL` hotdogs walk about and talk, played by `Rules::hall`. A page there starts a game (a new room, which
+//! whoever starts it leads) or joins one, and leaves a game for the fridge again (`{type:'game',action:'create'|'join'|
+//! 'leave'}`: `arrange`); its member goes with its page and its game socket (`transfer`), which is told the new map as
+//! when a round starts on another. The fridge's roster lists the games (`games`), every roster says which room it is
+//! (`room`), and a game nobody is left in goes (`tidy`). A game socket without a page (the native client) is put in a
+//! game waiting in its lobby, or a new one. With `--one-game` (and in tests: `Hub::new`) there is the one room, as the
+//! server always was.
+//!
 //! A socket is a game socket (the game, in a browser or native: join, then commands) or a page's lobby socket (hello,
 //! then the lobby's messages: names, colours, ready, team, the leader's choice, chat, voice signalling).
 use crate::config::Net;
-use crate::lobby::{self, CAPACITY, Lobby};
+use crate::lobby::{self, Lobby};
+use crate::text::clean_name;
 use crate::outbox::Outbox;
 use crate::protocol::{self, PROTOCOL, is, truthy};
 use kitchen_sim::cards;
@@ -129,6 +140,8 @@ impl Stream {
 struct Peer {
     page: bool,
     outbox: Outbox,
+    /// The room it is in (`Room::id`).
+    room: u32,
     /// The hotdog a game socket plays, and the member a socket belongs to.
     player: Option<u32>,
     member: Option<u32>,
@@ -146,13 +159,17 @@ struct Stats {
     behind: u64,
     since: Option<Instant>,
 }
-pub struct Hub {
+/// One lobby and its game, and what its game sockets have been told beside the frames. A server with a fridge to
+/// arrive in has many (see the module's documentation); any other has one.
+pub struct Room {
+    /// Its number among the server's rooms, which pages name it by, and what it is called.
+    pub id: u32,
+    pub name: String,
+    /// Whether it is the fridge everybody arrives in.
+    pub hall: bool,
     pub lobby: Lobby,
-    peers: BTreeMap<u64, Peer>,
-    pub net: Net,
-    /// The steps taken since the server started (the step a frame is taken at), and the games built (a new map's
-    /// numbers its shots afresh).
-    pub tick: u32,
+    /// The number of the game being played here: every game the server builds has one of its own (a new map's numbers
+    /// its shots afresh).
     game: u64,
     /// The version of the card table (kitchen_sim::cards) every game socket has been sent last; None before the first
     /// (and after a new game is built, whose table's versions count afresh).
@@ -168,17 +185,195 @@ pub struct Hub {
     /// The hotdogs' reserves and reloads (kitchen_sim::magazine) as every game socket was last told them; None before
     /// the first.
     ammo_sent: Option<String>,
-    stats: Stats,
     /// Every match recorded, from a spectator's view (replay.rs): off unless the server gives it a folder.
     pub replays: crate::replay::Replays,
 }
-impl Hub {
-    pub fn new(lobby: Lobby, net: Net) -> Hub {
-        Hub { lobby, peers: BTreeMap::new(), net, tick: 0, game: 0, cards_sent: None, griddles_sent: None, kungfu_sent: None, titan_sent: None, ammo_sent: None, stats: Stats::default(), replays: crate::replay::Replays::off() }
+impl Room {
+    fn new(id: u32, name: String, hall: bool, lobby: Lobby, game: u64) -> Room {
+        Room { id, name, hall, lobby, game, cards_sent: None, griddles_sent: None, kungfu_sent: None, titan_sent: None, ammo_sent: None, replays: crate::replay::Replays::off() }
     }
-    /// The number of the game being played (a new map's game is a new one).
+    /// A new game has been built here: it is game number `game`, and nothing has been said of it yet.
+    fn renew(&mut self, game: u64) {
+        self.game = game;
+        (self.cards_sent, self.griddles_sent, self.kungfu_sent, self.titan_sent, self.ammo_sent) = (None, None, None, None, None);
+    }
+    /// Whether the tuning may be changed from a game socket: in the sandbox, on a --dev server.
+    fn tunable(&self) -> bool {
+        self.lobby.dev() && self.lobby.game.rules().sandbox && !self.hall
+    }
+    /// The tuning as a game socket is told it: what differs from the constants, and whether it may change it.
+    fn tuning(&self) -> String {
+        protocol::encode(&json!({"type": "tuning", "text": self.lobby.game.feast.tune.text(), "editable": self.tunable()}))
+    }
+    /// A text for every game socket here, which the recording keeps too.
+    fn everyone(&mut self, peers: &BTreeMap<u64, Peer>, tick: u32, told: &str) {
+        for peer in peers.values().filter(|peer| peer.room == self.id && peer.player.is_some()) {
+            peer.outbox.send_text(told.to_string());
+        }
+        self.replays.text(self.game, tick, told);
+    }
+    /// What a game socket is told of the game as it sits down, beside its frames: the tuning (when it is not the
+    /// constants' or may be changed), the card table, the griddles, the fight, the titan and the reserves, each where
+    /// the game has one.
+    fn context(&self) -> Vec<String> {
+        let (feast, mut out) = (&self.lobby.game.feast, vec![]);
+        if self.tunable() || !feast.tune.text().is_empty() {
+            out.push(self.tuning());
+        }
+        if let Some(table) = feast.cards.as_ref() {
+            out.push(table_text(table));
+        }
+        if !feast.griddles.is_empty() {
+            out.push(griddle_text(&feast.griddle_states()));
+        }
+        if let Some(view) = feast.kungfu_view() {
+            out.push(kungfu_text(&view));
+        }
+        if let Some(view) = feast.titan_view() {
+            out.push(titan_text(&view));
+        }
+        if feast.kungfu.is_none() && feast.cards.is_none() && !feast.players.is_empty() {
+            out.push(ammo_text(&feast.stocks()));
+        }
+        out
+    }
+    /// Every frame step: the card table to every game socket if it has changed since it was last sent. A game with no
+    /// table has nothing to send.
+    fn tell_cards(&mut self, peers: &BTreeMap<u64, Peer>, tick: u32) {
+        let Some(table) = self.lobby.game.feast.cards.as_ref() else {
+            self.cards_sent = None;
+            return;
+        };
+        if self.cards_sent == Some(table.version()) {
+            return;
+        }
+        self.cards_sent = Some(table.version());
+        let told = table_text(table);
+        self.everyone(peers, tick, &told);
+    }
+    /// Every frame step: the griddles' states to every game socket when one has been flipped or a round has begun since they were
+    /// last sent, and every SYNC seconds otherwise. A map without a griddle has nothing to send.
+    fn tell_griddles(&mut self, peers: &BTreeMap<u64, Peer>, tick: u32, hz: u32) {
+        let game = &self.lobby.game;
+        if game.feast.griddles.is_empty() {
+            self.griddles_sent = None;
+            return;
+        }
+        let key = (game.feast.round, game.feast.griddles.iter().map(|g| g.flips).collect::<Vec<_>>());
+        let every = (griddle::SYNC * hz as f32).max(1.) as u32;
+        if self.griddles_sent.as_ref().is_some_and(|(sent, at)| *sent == key && tick.wrapping_sub(*at) < every) {
+            return;
+        }
+        self.griddles_sent = Some((key, tick));
+        let told = griddle_text(&game.feast.griddle_states());
+        self.everyone(peers, tick, &told);
+    }
+    /// Every frame step: the fight (Kung Fu) to every game socket if it has changed since it was last sent. A game that is
+    /// not Kung Fu has nothing to send.
+    fn tell_kungfu(&mut self, peers: &BTreeMap<u64, Peer>, tick: u32) {
+        let Some(view) = self.lobby.game.feast.kungfu_view() else {
+            self.kungfu_sent = None;
+            return;
+        };
+        let key = serde_json::to_string(&kungfu::View { elapsed: 0., ..view.clone() }).unwrap_or_default();
+        if self.kungfu_sent.as_ref() == Some(&key) {
+            return;
+        }
+        self.kungfu_sent = Some(key);
+        let told = kungfu_text(&view);
+        self.everyone(peers, tick, &told);
+    }
+    /// Every frame step: the titan (Titan) to every game socket if it has changed since it was last sent, or SYNC seconds
+    /// have passed. A game that is not Titan has nothing to send.
+    fn tell_titan(&mut self, peers: &BTreeMap<u64, Peer>, tick: u32, hz: u32) {
+        let Some(view) = self.lobby.game.feast.titan_view() else {
+            self.titan_sent = None;
+            return;
+        };
+        // (The clock and the stride run on all the time: a client carries them on between views.)
+        let key = serde_json::to_string(&titan::View { elapsed: 0., stride: 0., drive: 0., ..view.clone() }).unwrap_or_default();
+        let every = (titan::SYNC * hz as f32).max(1.) as u32;
+        if self.titan_sent.as_ref().is_some_and(|(sent, at)| *sent == key && tick.wrapping_sub(*at) < every) {
+            return;
+        }
+        self.titan_sent = Some((key, tick));
+        let told = titan_text(&view);
+        self.everyone(peers, tick, &told);
+    }
+    /// Every frame step: every hotdog's reserves and the reload under way (kitchen_sim::magazine `Stock`), what a frame
+    /// does not carry, to every game socket when any of it has changed since it was last sent. Kung Fu and the card table
+    /// have no guns, and nothing to send.
+    fn tell_ammo(&mut self, peers: &BTreeMap<u64, Peer>, tick: u32) {
+        let feast = &self.lobby.game.feast;
+        if feast.kungfu.is_some() || feast.cards.is_some() || feast.players.is_empty() {
+            self.ammo_sent = None;
+            return;
+        }
+        let told = ammo_text(&feast.stocks());
+        if self.ammo_sent.as_ref() == Some(&told) {
+            return;
+        }
+        self.ammo_sent = Some(told.clone());
+        self.everyone(peers, tick, &told);
+    }
+    /// The game as the fridge's list shows it: its number and name, the mode and the map chosen for its next round, its
+    /// stage, how many are in it of how many it holds, and who leads it.
+    fn listing(&mut self) -> Value {
+        let host = self.lobby.lead().and_then(|id| self.lobby.member(id)).map(|m| m.name.clone());
+        let choice = &self.lobby.choice;
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "mode": choice.mode,
+            "map": if choice.random { "Random map" } else { choice.title.as_str() },
+            "stage": self.lobby.game.stage(),
+            "players": self.lobby.members.len(),
+            "capacity": self.lobby.capacity,
+            "host": host,
+        })
+    }
+}
+/// How a new game's lobby is made (lib.rs: the map, the mode and the settings the server was started with).
+pub type Maker = Box<dyn FnMut() -> Lobby + Send>;
+pub struct Hub {
+    /// The lobbies and their games. The first is the one a page arrives in and is never taken away: the fridge (the
+    /// hall) on a server with one, and otherwise the only one there is.
+    pub rooms: Vec<Room>,
+    peers: BTreeMap<u64, Peer>,
+    pub net: Net,
+    /// The steps taken since the server started (the step a frame is taken at), and the games built.
+    pub tick: u32,
+    games: u64,
+    next_room: u32,
+    /// The id the next member is given, in whichever lobby it arrives.
+    next_member: u32,
+    /// How a new game's lobby is made, on a server with a fridge to arrive in; None where there is one lobby.
+    maker: Option<Maker>,
+    /// Where a new game's matches are recorded, and how many recordings are kept (replay.rs); None: not recorded.
+    pub recording: Option<(std::path::PathBuf, usize)>,
+    stats: Stats,
+}
+impl Hub {
+    /// One lobby and its game, for everybody who arrives: the server as it was before the fridge (`--one-game`).
+    pub fn new(lobby: Lobby, net: Net) -> Hub {
+        Hub { rooms: vec![Room::new(0, String::new(), false, lobby, 0)], peers: BTreeMap::new(), net, tick: 0, games: 0, next_room: 1, next_member: 1, maker: None, recording: None, stats: Stats::default() }
+    }
+    /// A fridge everybody arrives in (`hall`, a lobby whose game is played by `Rules::hall`), where games are started
+    /// (`maker` makes each one's lobby) and joined.
+    pub fn with_hall(mut hall: Lobby, maker: Maker, net: Net) -> Hub {
+        (hall.hall, hall.capacity) = (true, hall.game.seats().min(lobby::HALL));
+        let mut hub = Hub::new(hall, net);
+        (hub.rooms[0].hall, hub.rooms[0].name, hub.maker) = (true, FRIDGE.into(), Some(maker));
+        hub.tidy();
+        hub
+    }
+    /// The number of the game being played in the first room (a new map's game is a new one).
     pub fn game(&self) -> u64 {
-        self.game
+        self.rooms[0].game
+    }
+    /// Where the room numbered `id` is among the rooms.
+    fn at(&self, id: u32) -> Option<usize> {
+        self.rooms.iter().position(|room| room.id == id)
     }
     /// Runs the loop until every sender of events has gone.
     pub async fn run(mut self, mut events: mpsc::UnboundedReceiver<Event>) {
@@ -213,7 +408,7 @@ impl Hub {
         match event {
             Event::Open { peer, page, outbox } => {
                 let stream = Stream { json: self.net.json, ..Default::default() };
-                self.peers.insert(peer, Peer { page, outbox, player: None, member: None, opened: Instant::now(), stream });
+                self.peers.insert(peer, Peer { page, outbox, room: self.rooms[0].id, player: None, member: None, opened: Instant::now(), stream });
             }
             Event::Message { peer, message } => self.receive(peer, &message),
             Event::Binary { peer, bytes } => self.binary(peer, &bytes),
@@ -223,20 +418,41 @@ impl Hub {
             }
         }
     }
+    /// A new member in room `r`, made by `admit` (the lobby's `enter` or `guest`), with an id no member of any room has.
+    fn admit(&mut self, r: usize, admit: impl FnOnce(&mut Lobby) -> Option<u32>) -> Option<u32> {
+        let lobby = &mut self.rooms[r].lobby;
+        lobby.next_member = lobby.next_member.max(self.next_member);
+        let member = admit(lobby);
+        self.next_member = self.next_member.max(lobby.next_member);
+        member
+    }
     /// One message from a socket.
     fn receive(&mut self, id: u64, message: &Value) {
         let Some(peer) = self.peers.get(&id) else {
             return;
         };
         let outbox = peer.outbox.clone();
+        let Some(r) = self.at(peer.room) else {
+            return;
+        };
         if peer.page {
             match peer.member {
-                Some(member) => self.lobby.handle(member, message),
+                Some(member) if self.maker.is_some() && is(message, "game") => self.arrange(member, r, message),
+                Some(member) => self.rooms[r].lobby.handle(member, message),
                 None if !lobby::hello(message) => outbox.destroy(),
-                None => match self.lobby.enter(outbox.clone(), message) {
-                    Some(member) => self.peers.get_mut(&id).unwrap().member = Some(member),
-                    None => outbox.end(),
-                },
+                None => {
+                    // (A page that was lost comes back, by its token, to the room its member is still in.)
+                    let token = message.get("token").and_then(Value::as_str);
+                    let r = token.and_then(|token| self.rooms.iter().position(|room| room.lobby.members.values().any(|m| m.token == token && m.voice && m.send.is_none()))).unwrap_or(0);
+                    match self.admit(r, |lobby| lobby.enter(outbox.clone(), message)) {
+                        Some(member) => {
+                            let room = self.rooms[r].id;
+                            let peer = self.peers.get_mut(&id).unwrap();
+                            (peer.member, peer.room) = (Some(member), room);
+                        }
+                        None => outbox.end(),
+                    }
+                }
             }
             return;
         }
@@ -248,171 +464,165 @@ impl Hub {
             }
             return self.join(id, message);
         };
+        let member = peer.member;
+        let (tick, hz) = (self.tick, self.net.tick);
+        let Hub { rooms, peers, .. } = self;
+        let room = &mut rooms[r];
         if is(message, "ready") {
-            if let Some(member) = peer.member {
-                self.lobby.ready(member, message.get("ready") == Some(&Value::Bool(true)));
+            if let Some(member) = member {
+                room.lobby.ready(member, message.get("ready") == Some(&Value::Bool(true)));
             }
         } else if is(message, "tune") {
-            self.tune(id, message);
+            // The dev sandbox's tuning (`{type:'tune',text}`, kitchen_sim::tune: `mustard.speed=1.1`, `reset sniper`,
+            // `reset`): taken in the sandbox on a --dev server, and every game socket is told the tuning now; otherwise
+            // only the sender is told the tuning as it stands.
+            let text = message.get("text").and_then(Value::as_str).unwrap_or("");
+            if room.tunable() && text.len() <= 4000 {
+                room.lobby.game.feast.tune.apply(text);
+                let told = room.tuning();
+                room.everyone(peers, tick, &told);
+            } else {
+                outbox.send_text(room.tuning());
+            }
         } else if is(message, "cards") {
-            self.cards(player, message);
+            cards(&mut room.lobby.game, player, message);
         } else if is(message, "griddle") {
             // Use, at a griddle: the game says whether one flips; if so every socket is told at once.
-            if self.lobby.game.use_griddle(player) {
-                self.tell_griddles();
+            if room.lobby.game.use_griddle(player) {
+                room.tell_griddles(peers, tick, hz);
             }
         } else if is(message, "pov") {
             // The player's own view, for the recording (replay.rs): checked, kept or refused, never played.
-            self.replays.pov(self.game, self.tick, self.net.tick, player, message);
+            room.replays.pov(room.game, tick, hz, player, message);
         } else if is(message, "input") {
             // The debug encoding's commands (protocol.rs), and its ack.
             let commands = protocol::commands(message);
-            self.lobby.game.commands(player, &commands);
+            room.lobby.game.commands(player, &commands);
             if let Some(ack) = protocol::integer(&message["ack"]) {
-                self.peers.get_mut(&id).unwrap().stream.ack(ack as u32);
+                peers.get_mut(&id).unwrap().stream.ack(ack as u32);
             }
         }
     }
-    /// Whether the tuning may be changed from a game socket: in the sandbox, on a --dev server.
-    fn tunable(&self) -> bool {
-        self.lobby.dev() && self.lobby.game.rules().sandbox
-    }
-    /// The tuning as a game socket is told it: what differs from the constants, and whether it may change it.
-    fn tuning(&self) -> String {
-        protocol::encode(&json!({"type": "tuning", "text": self.lobby.game.feast.tune.text(), "editable": self.tunable()}))
-    }
-    /// A game socket's `tune` (`{type:'tune',text}`, kitchen_sim::tune: `mustard.speed=1.1`, `reset sniper`,
-    /// `reset`): taken in the sandbox on a --dev server, and every game socket is told the tuning now; otherwise only
-    /// the sender is told the tuning as it stands.
-    fn tune(&mut self, id: u64, message: &Value) {
-        let text = message.get("text").and_then(Value::as_str).unwrap_or("");
-        if self.tunable() && text.len() <= 4000 {
-            self.lobby.game.feast.tune.apply(text);
-            let told = self.tuning();
-            for peer in self.peers.values().filter(|peer| peer.player.is_some()) {
-                peer.outbox.send_text(told.clone());
+    /// A page's `game` (`{type:'game',action:'create',name?}`, `{action:'join',id}` or `{action:'leave'}`), from `member`
+    /// in room `from`, on a server with a fridge: a game is started from the fridge, and whoever starts it is its first
+    /// member (and so leads it); a game is joined from the fridge or from another game; leaving a game goes back to the
+    /// fridge. Whoever is refused is told why.
+    fn arrange(&mut self, member: u32, from: usize, message: &Value) {
+        let notice = |hub: &Hub, text: &str| hub.rooms[from].lobby.notice(member, text);
+        match message.get("action").and_then(Value::as_str) {
+            Some("create") => {
+                if !self.rooms[from].hall {
+                    return notice(self, "Leave this game first: a game is started from the fridge.");
+                }
+                let asked = clean_name(message.get("name"));
+                let name = if asked.is_empty() { format!("{}'s game", self.rooms[from].lobby.member(member).map_or("A", |m| m.name.as_str())) } else { asked };
+                match self.open(name) {
+                    Some(to) => {
+                        self.transfer(member, from, to);
+                    }
+                    None => notice(self, "The server holds no more games: join one of those there are."),
+                }
             }
-            self.replays.text(self.game, self.tick, &told);
-        } else if let Some(peer) = self.peers.get(&id) {
-            peer.outbox.send_text(self.tuning());
-        }
-    }
-    /// A game socket's `cards` (`{type:'cards',action:'flip'|'stop'|'target',seat?}`) from the hotdog `player`: the seat
-    /// that acts is that hotdog's own place among the players, whatever the message says; `seat` is only the hotdog a
-    /// `target` picks, a whole number below the number of seats. Anything else (another action, a `seat` that is
-    /// missing, not whole or out of range) is passed over; so is what the game refuses (not that seat's go, no table).
-    fn cards(&mut self, player: u32, message: &Value) {
-        let game = &mut self.lobby.game;
-        let Some(seat) = game.seat(player) else {
-            return;
-        };
-        let command = match message.get("action").and_then(Value::as_str) {
-            Some("flip") => cards::Command::Flip,
-            Some("stop") => cards::Command::Stop,
-            Some("target") => {
-                let picked = message.get("seat").and_then(protocol::integer).filter(|n| *n >= 0. && *n < game.seats() as f64);
-                let Some(picked) = picked else {
-                    return;
-                };
-                cards::Command::Target(picked as usize)
+            Some("join") => {
+                let to = message.get("id").and_then(protocol::integer).filter(|n| *n >= 0. && *n <= u32::MAX as f64).and_then(|n| self.at(n as u32));
+                match to.filter(|to| !self.rooms[*to].hall) {
+                    Some(to) => {
+                        self.transfer(member, from, to);
+                    }
+                    None => notice(self, "That game is over."),
+                }
             }
-            _ => return,
+            Some("leave") => {
+                if let Some(hall) = self.rooms.iter().position(|room| room.hall).filter(|_| !self.rooms[from].hall) {
+                    self.transfer(member, from, hall);
+                }
+            }
+            _ => {}
+        }
+    }
+    /// A new game's room, called `name`: where it is among the rooms, or None when the server holds no more.
+    fn open(&mut self, name: String) -> Option<usize> {
+        if self.rooms.len() > lobby::ROOMS {
+            return None;
+        }
+        let lobby = (self.maker.as_mut()?)();
+        self.games += 1;
+        let mut room = Room::new(self.next_room, name, false, lobby, self.games);
+        if let Some((dir, keep)) = &self.recording {
+            room.replays = crate::replay::Replays::new(dir.clone(), *keep);
+        }
+        self.next_room += 1;
+        self.rooms.push(room);
+        self.tidy_info();
+        Some(self.rooms.len() - 1)
+    }
+    /// A member goes from one room to another, with its page and its game socket: its hotdog there is handed back to a
+    /// bot, and its game socket is given a hotdog in the other room's game and told its map, as when a round starts on
+    /// another map. Returns whether it went (a room that is full takes nobody, and the member is told).
+    fn transfer(&mut self, member: u32, from: usize, to: usize) -> bool {
+        if from == to {
+            return false;
+        }
+        if self.rooms[to].lobby.full() {
+            let text = if self.rooms[to].hall { "The fridge is full." } else { "That game is full." };
+            self.rooms[from].lobby.notice(member, text);
+            return false;
+        }
+        let socket = self.peers.iter().find(|(_, peer)| !peer.page && peer.member == Some(member)).map(|(id, peer)| (*id, peer.player));
+        if let Some((_, Some(player))) = socket {
+            let room = &mut self.rooms[from];
+            room.replays.forget(player);
+            room.lobby.game.leave(player);
+            self.vacated(from);
+        }
+        let name = if self.rooms[to].hall { "the fridge".to_string() } else { self.rooms[to].name.clone() };
+        let Some(taken) = self.rooms[from].lobby.release(member, &name) else {
+            return false;
         };
-        game.cards(seat, command);
+        self.rooms[to].lobby.adopt(taken);
+        let room = self.rooms[to].id;
+        for peer in self.peers.values_mut().filter(|peer| peer.member == Some(member)) {
+            peer.room = room;
+        }
+        if let Some((id, _)) = socket {
+            self.seat(id, member, to);
+        }
+        self.tidy_info();
+        true
     }
-    /// Every frame step: the card table to every game socket if it has changed since it was last sent. A game with no
-    /// table has nothing to send.
-    fn tell_cards(&mut self) {
-        let Some(table) = self.lobby.game.feast.cards.as_ref() else {
-            self.cards_sent = None;
+    /// A game socket that came with its member to room `r` is given a hotdog in its game and told the map (and what
+    /// else a socket sitting down is told); its next frame is whole. One there is no place for is told so and let go.
+    fn seat(&mut self, id: u64, member: u32, r: usize) {
+        let room = &mut self.rooms[r];
+        let Some(peer) = self.peers.get_mut(&id) else {
             return;
         };
-        if self.cards_sent == Some(table.version()) {
-            return;
+        peer.stream.restart();
+        match room.lobby.game.join() {
+            Some(player) => {
+                peer.player = Some(player);
+                room.lobby.seat(member, player);
+                peer.outbox.send_text(protocol::map(player, &room.lobby.game.text));
+                for told in room.context() {
+                    peer.outbox.send_text(told);
+                }
+            }
+            None => {
+                peer.player = None;
+                peer.outbox.send_text(protocol::error(protocol::NO_PLACE));
+                peer.outbox.end();
+            }
         }
-        self.cards_sent = Some(table.version());
-        let told = table_text(table);
-        for peer in self.peers.values().filter(|peer| peer.player.is_some()) {
-            peer.outbox.send_text(told.clone());
-        }
-        self.replays.text(self.game, self.tick, &told);
     }
-    /// Every frame step: the griddles' states to every game socket when one has been flipped or a round has begun since they were
-    /// last sent, and every SYNC seconds otherwise. A map without a griddle has nothing to send.
-    fn tell_griddles(&mut self) {
-        let game = &self.lobby.game;
-        if game.feast.griddles.is_empty() {
-            self.griddles_sent = None;
-            return;
+    /// A hotdog's player has left room `r`'s game. The dev sandbox lasts while somebody plays it.
+    fn vacated(&mut self, r: usize) {
+        let room = &mut self.rooms[r];
+        if room.lobby.game.rules().sandbox && !room.hall && room.lobby.game.players() == 0 {
+            room.lobby.unsandbox();
+            self.games += 1;
+            room.renew(self.games);
+            println!("Sandbox over: back to {}", lobby::played(&room.lobby.game));
         }
-        let key = (game.feast.round, game.feast.griddles.iter().map(|g| g.flips).collect::<Vec<_>>());
-        let every = (griddle::SYNC * self.net.tick as f32).max(1.) as u32;
-        if self.griddles_sent.as_ref().is_some_and(|(sent, at)| *sent == key && self.tick.wrapping_sub(*at) < every) {
-            return;
-        }
-        self.griddles_sent = Some((key, self.tick));
-        let told = griddle_text(&game.feast.griddle_states());
-        for peer in self.peers.values().filter(|peer| peer.player.is_some()) {
-            peer.outbox.send_text(told.clone());
-        }
-        self.replays.text(self.game, self.tick, &told);
-    }
-    /// Every frame step: the fight (Kung Fu) to every game socket if it has changed since it was last sent. A game that is
-    /// not Kung Fu has nothing to send.
-    fn tell_kungfu(&mut self) {
-        let Some(view) = self.lobby.game.feast.kungfu_view() else {
-            self.kungfu_sent = None;
-            return;
-        };
-        let key = serde_json::to_string(&kungfu::View { elapsed: 0., ..view.clone() }).unwrap_or_default();
-        if self.kungfu_sent.as_ref() == Some(&key) {
-            return;
-        }
-        self.kungfu_sent = Some(key);
-        let told = kungfu_text(&view);
-        for peer in self.peers.values().filter(|peer| peer.player.is_some()) {
-            peer.outbox.send_text(told.clone());
-        }
-        self.replays.text(self.game, self.tick, &told);
-    }
-    /// Every frame step: the titan (Titan) to every game socket if it has changed since it was last sent, or SYNC seconds
-    /// have passed. A game that is not Titan has nothing to send.
-    fn tell_titan(&mut self) {
-        let Some(view) = self.lobby.game.feast.titan_view() else {
-            self.titan_sent = None;
-            return;
-        };
-        // (The clock and the stride run on all the time: a client carries them on between views.)
-        let key = serde_json::to_string(&titan::View { elapsed: 0., stride: 0., drive: 0., ..view.clone() }).unwrap_or_default();
-        let every = (titan::SYNC * self.net.tick as f32).max(1.) as u32;
-        if self.titan_sent.as_ref().is_some_and(|(sent, at)| *sent == key && self.tick.wrapping_sub(*at) < every) {
-            return;
-        }
-        self.titan_sent = Some((key, self.tick));
-        let told = titan_text(&view);
-        for peer in self.peers.values().filter(|peer| peer.player.is_some()) {
-            peer.outbox.send_text(told.clone());
-        }
-        self.replays.text(self.game, self.tick, &told);
-    }
-    /// Every frame step: every hotdog's reserves and the reload under way (kitchen_sim::magazine `Stock`), what a frame
-    /// does not carry, to every game socket when any of it has changed since it was last sent. Kung Fu and the card table
-    /// have no guns, and nothing to send.
-    fn tell_ammo(&mut self) {
-        let feast = &self.lobby.game.feast;
-        if feast.kungfu.is_some() || feast.cards.is_some() || feast.players.is_empty() {
-            self.ammo_sent = None;
-            return;
-        }
-        let told = ammo_text(&feast.stocks());
-        if self.ammo_sent.as_ref() == Some(&told) {
-            return;
-        }
-        self.ammo_sent = Some(told.clone());
-        for peer in self.peers.values().filter(|peer| peer.player.is_some()) {
-            peer.outbox.send_text(told.clone());
-        }
-        self.replays.text(self.game, self.tick, &told);
     }
     /// A binary message: from a game socket that has joined, a batch of commands; anything else ends the socket.
     fn binary(&mut self, id: u64, bytes: &[u8]) {
@@ -430,12 +640,25 @@ impl Hub {
             // Whole frames until the client acknowledges one: what it had may be no use.
             (peer.stream.resync, peer.stream.acked) = (true, 0);
         }
-        self.lobby.game.commands(player, &batch.commands);
+        let room = peer.room;
+        if let Some(r) = self.at(room) {
+            self.rooms[r].lobby.game.commands(player, &batch.commands);
+        }
+    }
+    /// The room a game socket that came without a page (the native client) plays in: the only one there is; or, on a
+    /// server with a fridge, the first game still in its lobby with a place free, or else a new one (such a client has
+    /// no page to start or join a game with), or else the fridge.
+    fn guest_room(&mut self) -> usize {
+        if self.maker.is_none() {
+            return 0;
+        }
+        let waiting = self.rooms.iter().position(|room| !room.hall && room.lobby.game.phase == crate::game::Phase::Lobby && !room.lobby.full());
+        waiting.or_else(|| self.open(format!("Game {}", self.next_room))).unwrap_or(0)
     }
     /// A game socket's first message: the join handshake. The page's lobby socket was given a token and the game
-    /// hands it over here, so the hotdog is that member's; a client without a page joins as a guest, with the name
-    /// and colours it asks for. The welcome says which hotdog it plays, on which map, and how often the game is
-    /// stepped and sent; a whole frame follows at once.
+    /// hands it over here, so the hotdog is that member's, in the room that member is in; a client without a page joins
+    /// as a guest, with the name and colours it asks for. The welcome says which hotdog it plays, on which map, and how
+    /// often the game is stepped and sent; a whole frame follows at once.
     fn join(&mut self, id: u64, message: &Value) {
         let outbox = self.peers[&id].outbox.clone();
         let refuse = |text: &str| {
@@ -445,139 +668,154 @@ impl Hub {
         if !is(message, "join") || message.get("version").and_then(Value::as_f64) != Some(PROTOCOL as f64) {
             return refuse(protocol::MISMATCH);
         }
-        let member = match message.get("token") {
-            None => self.lobby.guest(message),
-            Some(token) => self.lobby.claim(token),
+        let found = match message.get("token") {
+            None => {
+                let r = self.guest_room();
+                self.admit(r, |lobby| lobby.guest(message)).map(|member| (r, member))
+            }
+            Some(token) => self.rooms.iter().enumerate().find_map(|(r, room)| room.lobby.claim(token).map(|member| (r, member))),
         };
-        let Some(member) = member else {
+        let Some((mut r, member)) = found else {
             return refuse(if message.get("token").is_none() { protocol::FULL } else { protocol::UNKNOWN_PAGE });
         };
-        // The dev sandbox (--dev): the first to join a game nobody plays may ask for it, and everyone after plays it.
+        // The dev sandbox (--dev): the first to join a game nobody plays may ask for it, and everyone after plays it. On a
+        // server with a fridge it is a game of its own, started for whoever asks.
         if let Some(asked) = message.get("sandbox").filter(|asked| asked.is_object())
-            && self.lobby.dev()
-            && self.lobby.game.players() == 0
-            && self.lobby.sandbox(asked)
+            && self.rooms[r].lobby.dev()
         {
-            self.game += 1;
-            self.cards_sent = None;
-            self.griddles_sent = None;
-            self.kungfu_sent = None;
-            self.titan_sent = None;
-            self.ammo_sent = None;
-            println!("Sandbox: {} on {}", self.lobby.game.rules().text(), lobby::played(&self.lobby.game));
+            if self.rooms[r].hall
+                && let Some(to) = self.open("Sandbox".into())
+                && self.transfer(member, r, to)
+            {
+                r = to;
+            }
+            let room = &mut self.rooms[r];
+            if !room.hall && room.lobby.game.players() == 0 && room.lobby.sandbox(asked) {
+                self.games += 1;
+                room.renew(self.games);
+                println!("Sandbox: {} on {}", room.lobby.game.rules().text(), lobby::played(&room.lobby.game));
+            }
         }
-        let Some(player) = self.lobby.game.join() else {
-            if !self.lobby.member(member).is_some_and(|m| m.voice) {
-                self.lobby.remove(member);
+        let room = &mut self.rooms[r];
+        let Some(player) = room.lobby.game.join() else {
+            if !room.lobby.member(member).is_some_and(|m| m.voice) {
+                room.lobby.remove(member);
             }
             return refuse(protocol::FULL);
         };
         let peer = self.peers.get_mut(&id).unwrap();
-        (peer.member, peer.player) = (Some(member), Some(player));
+        (peer.member, peer.player, peer.room) = (Some(member), Some(player), room.id);
         peer.stream.json |= truthy(&message["json"]);
-        self.lobby.seat(member, player);
-        outbox.send_text(protocol::welcome(player, &self.lobby.game.text, self.net.tick, self.net.send));
-        // The tuning, when it is not the constants' or may be changed (the sandbox).
-        if self.tunable() || !self.lobby.game.feast.tune.text().is_empty() {
-            outbox.send_text(self.tuning());
+        room.lobby.seat(member, player);
+        outbox.send_text(protocol::welcome(player, &room.lobby.game.text, self.net.tick, self.net.send));
+        for told in room.context() {
+            outbox.send_text(told);
         }
-        // The card table, as it stands, when there is one.
-        if let Some(table) = self.lobby.game.feast.cards.as_ref() {
-            outbox.send_text(table_text(table));
-        }
-        // The griddles, as they stand, when there are any.
-        if !self.lobby.game.feast.griddles.is_empty() {
-            outbox.send_text(griddle_text(&self.lobby.game.feast.griddle_states()));
-        }
-        // The fight, as it stands, in Kung Fu.
-        if let Some(view) = self.lobby.game.feast.kungfu_view() {
-            outbox.send_text(kungfu_text(&view));
-        }
-        // The titan, as it stands, in Titan.
-        if let Some(view) = self.lobby.game.feast.titan_view() {
-            outbox.send_text(titan_text(&view));
-        }
-        // The reserves and reloads, as they stand, where there are guns.
-        let feast = &self.lobby.game.feast;
-        if feast.kungfu.is_none() && feast.cards.is_none() && !feast.players.is_empty() {
-            outbox.send_text(ammo_text(&feast.stocks()));
-        }
-        let frame = self.lobby.frame();
+        let frame = room.lobby.frame();
         let state = Arc::new(frame.state());
-        let (tick, game, checksum) = (self.tick, self.game, state.checksum());
-        if let Some(peer) = self.peers.get_mut(&id) {
-            send_frame(peer, &self.lobby, &frame, &state, checksum, tick, game);
-        }
+        send_frame(peer, &room.lobby, &frame, &state, state.checksum(), self.tick, room.game);
     }
     fn closed(&mut self, id: u64) {
         let Some(peer) = self.peers.remove(&id) else {
             return;
         };
+        let Some(r) = self.at(peer.room) else {
+            return;
+        };
+        let room = &mut self.rooms[r];
         if peer.page {
             if let Some(member) = peer.member {
-                self.lobby.leave(member);
+                room.lobby.leave(member);
             }
         } else if let Some(player) = peer.player {
-            self.replays.forget(player);
-            self.lobby.game.leave(player);
+            room.replays.forget(player);
+            room.lobby.game.leave(player);
             if let Some(member) = peer.member {
-                self.lobby.unseat(member);
+                room.lobby.unseat(member);
             }
-            // The sandbox lasts while somebody plays it.
-            if self.lobby.game.rules().sandbox && self.lobby.game.players() == 0 {
-                self.lobby.unsandbox();
-                self.game += 1;
-                self.cards_sent = None;
-                self.griddles_sent = None;
-                self.kungfu_sent = None;
-                self.titan_sent = None;
-                self.ammo_sent = None;
-                println!("Sandbox over: back to {}", lobby::played(&self.lobby.game));
+            self.vacated(r);
+        } else if let Some(member) = peer.member {
+            // (A game socket there was no place for when its member changed rooms.)
+            room.lobby.unseat(member);
+        }
+    }
+    /// The games nobody is left in go, and every lobby is told where it is among the rest (`tidy_info`).
+    fn tidy(&mut self) {
+        let mut r = 1;
+        while r < self.rooms.len() {
+            let room = &self.rooms[r];
+            if !room.hall && room.lobby.members.is_empty() && !self.peers.values().any(|peer| peer.room == room.id) {
+                self.rooms.remove(r).replays.finish();
+            } else {
+                r += 1;
+            }
+        }
+        self.tidy_info();
+    }
+    /// On a server with a fridge, what each lobby's roster says of where it is: its room, and in the fridge the games
+    /// there are to join.
+    fn tidy_info(&mut self) {
+        if self.maker.is_none() {
+            return;
+        }
+        let games: Vec<Value> = self.rooms.iter_mut().filter(|room| !room.hall).map(Room::listing).collect();
+        for room in &mut self.rooms {
+            let mut info = json!({"room": {"id": room.id, "name": room.name, "hall": room.hall}});
+            if room.hall {
+                info["games"] = json!(games);
+            }
+            if room.lobby.info != info {
+                room.lobby.info = info;
             }
         }
     }
-    /// One step: the commands due and the game (`Game::tick`); every `Net::every()`th step the lobby too. A round
-    /// starting on another map is told to every game socket at once: the map, and the hotdog it now plays there; what
-    /// each was sent of the old map is forgotten, so its next frame is whole. Returns whether a frame is due.
+    /// One step: in every room the commands due and the game (`Game::tick`); every `Net::every()`th step the lobby too.
+    /// A round starting on another map is told to every game socket of the room at once: the map, and the hotdog it now
+    /// plays there; what each was sent of the old map is forgotten, so its next frame is whole. Returns whether a frame
+    /// is due.
     pub fn advance(&mut self) -> bool {
         let started = Instant::now();
-        self.lobby.game.tick(1. / self.net.tick as f32);
         self.tick += 1;
         let due = self.tick % self.net.every() == 0;
-        if due && let Some(seats) = self.lobby.tick() {
-            self.game += 1;
-            self.cards_sent = None;
-            self.griddles_sent = None;
-            self.kungfu_sent = None;
-            self.titan_sent = None;
-            self.ammo_sent = None;
-            let told = (!self.lobby.game.feast.tune.text().is_empty()).then(|| self.tuning());
-            let game = &self.lobby.game;
-            println!("Next round: {}", lobby::played(game));
-            for peer in self.peers.values_mut().filter(|peer| peer.player.is_some()) {
-                peer.stream.restart();
-                match peer.member.and_then(|member| seats.get(&member)) {
-                    Some(&player) => {
-                        peer.player = Some(player);
-                        peer.outbox.send_text(protocol::map(player, &game.text));
-                        if let Some(told) = &told {
-                            peer.outbox.send_text(told.clone());
+        if due {
+            self.tidy();
+        }
+        let (tick, hz) = (self.tick, self.net.tick);
+        let Hub { rooms, peers, games, .. } = self;
+        for room in rooms.iter_mut() {
+            room.lobby.game.tick(1. / hz as f32);
+            if !due {
+                continue;
+            }
+            if let Some(seats) = room.lobby.tick() {
+                *games += 1;
+                room.renew(*games);
+                let told = (!room.lobby.game.feast.tune.text().is_empty()).then(|| room.tuning());
+                let game = &room.lobby.game;
+                println!("Next round: {}", lobby::played(game));
+                for peer in peers.values_mut().filter(|peer| peer.room == room.id && peer.player.is_some()) {
+                    peer.stream.restart();
+                    match peer.member.and_then(|member| seats.get(&member)) {
+                        Some(&player) => {
+                            peer.player = Some(player);
+                            peer.outbox.send_text(protocol::map(player, &game.text));
+                            if let Some(told) = &told {
+                                peer.outbox.send_text(told.clone());
+                            }
                         }
-                    }
-                    None => {
-                        peer.player = None;
-                        peer.outbox.send_text(protocol::error(protocol::NO_PLACE));
-                        peer.outbox.end();
+                        None => {
+                            peer.player = None;
+                            peer.outbox.send_text(protocol::error(protocol::NO_PLACE));
+                            peer.outbox.end();
+                        }
                     }
                 }
             }
-        }
-        if due {
-            self.tell_cards();
-            self.tell_griddles();
-            self.tell_kungfu();
-            self.tell_titan();
-            self.tell_ammo();
+            room.tell_cards(peers, tick);
+            room.tell_griddles(peers, tick, hz);
+            room.tell_kungfu(peers, tick);
+            room.tell_titan(peers, tick, hz);
+            room.tell_ammo(peers, tick);
         }
         let spent = started.elapsed();
         self.stats.steps += 1;
@@ -585,19 +823,27 @@ impl Hub {
         self.stats.worst = self.stats.worst.max(spent);
         due
     }
-    /// A frame to every game socket: the state made once, encoded for each against what it acknowledged. A socket
-    /// that never said who it is goes.
+    /// A frame to every game socket: in each room the state made once, encoded for each against what it acknowledged. A
+    /// socket that never said who it is goes.
     pub fn send(&mut self) {
         let started = Instant::now();
-        let frame = self.lobby.frame();
-        let state = Arc::new(frame.state());
-        let (tick, game, checksum) = (self.tick, self.game, state.checksum());
-        for peer in self.peers.values_mut().filter(|peer| peer.player.is_some()) {
-            send_frame(peer, &self.lobby, &frame, &state, checksum, tick, game);
+        let (tick, hz) = (self.tick, self.net.tick);
+        let Hub { rooms, peers, .. } = self;
+        for room in rooms.iter_mut() {
+            let playing = peers.values().filter(|peer| peer.room == room.id && peer.player.is_some()).count();
+            // (The fridge with nobody in it has nobody to tell, and is never recorded.)
+            if playing == 0 && room.hall {
+                continue;
+            }
+            let frame = room.lobby.frame();
+            let state = Arc::new(frame.state());
+            let checksum = state.checksum();
+            for peer in peers.values_mut().filter(|peer| peer.room == room.id && peer.player.is_some()) {
+                send_frame(peer, &room.lobby, &frame, &state, checksum, tick, room.game);
+            }
+            // The replay: the same shared frame, for a spectator (replay.rs), while anybody plays.
+            room.replays.frame(&room.lobby, room.game, tick, hz, playing, &frame, &state);
         }
-        // The replay: the same shared frame, for a spectator (replay.rs), while anybody plays.
-        let playing = self.peers.values().filter(|peer| peer.player.is_some()).count();
-        self.replays.frame(&self.lobby, game, tick, self.net.tick, playing, &frame, &state);
         for peer in self.peers.values().filter(|peer| peer.player.is_none() && peer.member.is_none() && peer.opened.elapsed() > HANDSHAKE) {
             peer.outbox.destroy();
         }
@@ -623,18 +869,19 @@ impl Hub {
         let whole: u64 = streams.iter().map(|s| s.whole).sum();
         let bytes: u64 = streams.iter().map(|s| s.bytes).sum();
         println!(
-            "stats: {} steps, {:.3} ms a step (worst {:.3}), {:.3} ms a round of frames, {} late; {} game sockets, KB/s each [{}], {:.0} bytes a frame, {} whole of {}; {} enemies; rss {:.1} MB",
+            "stats: {} steps, {:.3} ms a step (worst {:.3}), {:.3} ms a round of frames, {} late; {} rooms, {} game sockets, KB/s each [{}], {:.0} bytes a frame, {} whole of {}; {} enemies; rss {:.1} MB",
             s.steps,
             ms(s.step, s.steps),
             s.worst.as_secs_f64() * 1000.,
             ms(s.send, s.sends),
             s.behind,
+            self.rooms.len(),
             streams.len(),
             rates.join(" "),
             bytes as f64 / frames.max(1) as f64,
             whole,
             frames,
-            self.lobby.game.feast.enemies.len(),
+            self.rooms.iter().map(|room| room.lobby.game.feast.enemies.len()).sum::<usize>(),
             resident() / 1048576.,
         );
         self.stats = Stats { since: Some(Instant::now()), ..Stats::default() };
@@ -642,31 +889,64 @@ impl Hub {
             (peer.stream.bytes, peer.stream.frames, peer.stream.whole) = (0, 0, 0);
         }
     }
-    /// What is being played now (`map`, `mode`, `stage`), what the next round plays (`choice`) and who chooses it
-    /// (`leader`, a name), how many maps there are, the players, the protocol and the rates.
+    /// The first room (the fridge, or the only lobby): what is being played now (`map`, `mode`, `stage`), what the next
+    /// round plays (`choice`) and who chooses it (`leader`, a name), how many maps there are and its players. And of the
+    /// whole server: everybody playing (`humans`) and in a lobby (`lobby`), the games beside the fridge (`games`, 0
+    /// without one; `fridge` says whether there is one), the protocol and the rates.
     pub fn status(&mut self) -> Value {
-        let leader = self.lobby.lead().and_then(|id| self.lobby.member(id)).map(|m| m.name.clone());
-        let game = &self.lobby.game;
+        let humans = self.peers.values().filter(|peer| peer.player.is_some()).count();
+        let members: usize = self.rooms.iter().map(|room| room.lobby.members.len()).sum();
+        let (games, fridge) = (self.rooms.iter().filter(|room| !room.hall).count() - usize::from(self.maker.is_none()), self.maker.is_some());
+        let (tick, send, step) = (self.net.tick, self.net.send, self.tick);
+        let lobby = &mut self.rooms[0].lobby;
+        let leader = lobby.lead().and_then(|id| lobby.member(id)).map(|m| m.name.clone());
+        let game = &lobby.game;
         json!({
             "game": "hotdog-simulator",
             "players": game.players(),
-            "humans": self.peers.values().filter(|peer| peer.player.is_some()).count(),
-            "lobby": self.lobby.members.len(),
+            "humans": humans,
+            "lobby": members,
             "stage": game.stage(),
-            "capacity": CAPACITY,
+            "capacity": lobby.capacity,
             "protocol": PROTOCOL,
-            "tick": self.net.tick,
-            "send": self.net.send,
-            "step": self.tick,
+            "tick": tick,
+            "send": send,
+            "step": step,
             "map": game.map.name,
             "mode": game.feast.mode().name(),
             "rules": game.rules().text(),
-            "dev": self.lobby.dev(),
-            "choice": self.lobby.choice.shown(),
+            "dev": lobby.dev(),
+            "choice": lobby.choice.shown(),
             "leader": leader,
-            "maps": self.lobby.maps.len(),
+            "maps": lobby.maps.len(),
+            "fridge": fridge,
+            "games": games,
         })
     }
+}
+/// What the fridge everybody arrives in is called.
+pub const FRIDGE: &str = "The fridge";
+/// A game socket's `cards` (`{type:'cards',action:'flip'|'stop'|'target',seat?}`) from the hotdog `player`: the seat
+/// that acts is that hotdog's own place among the players, whatever the message says; `seat` is only the hotdog a
+/// `target` picks, a whole number below the number of seats. Anything else (another action, a `seat` that is
+/// missing, not whole or out of range) is passed over; so is what the game refuses (not that seat's go, no table).
+fn cards(game: &mut crate::game::Game, player: u32, message: &Value) {
+    let Some(seat) = game.seat(player) else {
+        return;
+    };
+    let command = match message.get("action").and_then(Value::as_str) {
+        Some("flip") => cards::Command::Flip,
+        Some("stop") => cards::Command::Stop,
+        Some("target") => {
+            let picked = message.get("seat").and_then(protocol::integer).filter(|n| *n >= 0. && *n < game.seats() as f64);
+            let Some(picked) = picked else {
+                return;
+            };
+            cards::Command::Target(picked as usize)
+        }
+        _ => return,
+    };
+    game.cards(seat, command);
 }
 /// The card table as game sockets are told it: `{type:'cards',table}` with the table's view (kitchen_sim::cards).
 fn table_text(table: &cards::Table) -> String {

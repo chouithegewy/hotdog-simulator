@@ -7,6 +7,7 @@ import {readFileSync,writeFileSync,existsSync,readdirSync} from 'node:fs';
 import {PRESETS} from './presets.mjs';
 import {FLOOR,RANGE,MapError,MODES,TEAMS,TEAM_NAMES,ZONES,BUILD,KINDS,LIMITS,LOOSE,WEAPONS,AMMO_BOX,RESPAWN,normalize,normalizeItem,stringify,compile,analyze,gridHash,groundHash,fielded,fortress,fortLayout,modes,ROOM,KITS,FIRST_KITS,STYLES,FIRST_STYLES,ROUND,round,TITAN,titanClear,titanWalls,versionOf} from './map.mjs';
 import {build as titansKitchen} from '../titans-kitchen.mjs';
+import {build as theFridge,BOUNDS as FRIDGE_BOUNDS} from '../the-fridge.mjs';
 
 const read=name=>readFileSync(new URL(name,import.meta.url),'utf8');
 const text=read('../../assets/maps/counter-siege.json');
@@ -831,4 +832,11 @@ test('a Titan map wants its titan in the open and starts for the small hotdogs: 
   // Another mode's map is not asked any of it.
   assert.ok(!codes({...arena,mode:'siege'}).some(c=>c.includes('titan')));
   assert.equal(TITAN.radius+TITAN.clear,.51);
+});
+test('The Fridge, where everybody online arrives, is what tools/the-fridge.mjs lays out: walled all round, every place reachable, and kept out of assets/maps',()=>{
+  const text=readFileSync(new URL('../../assets/hall/the-fridge.json',import.meta.url),'utf8'),{map,stats}=theFridge();
+  assert.equal(text,theFridge().text,'node tools/the-fridge.mjs --write');
+  assert.deepEqual([map.name,map.bounds,map.starts.length],['The Fridge',FRIDGE_BOUNDS,16]);
+  assert.equal(stats.reachable,stats.standable);
+  assert.throws(()=>readFileSync(new URL('../../assets/maps/the-fridge.json',import.meta.url)),'no lobby is offered it as a map');
 });

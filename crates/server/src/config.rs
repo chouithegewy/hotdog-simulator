@@ -12,6 +12,8 @@
 //!                     the mode is refused with the reason: Forts needs the Forts layout, the dojo is Kung Fu's alone, and
 //!                     `cards`, Fully Loaded (kitchen_sim::cards), is played on Counter Siege only (that, or random, are its
 //!                     map). Without --mode the map's own mode
+//!   --one-game        one lobby and its game for everybody who arrives, as the server was before the shared fridge
+//!                     (hub.rs): without it everybody arrives in the fridge, where games are started and joined
 //!   --demo            no lobby: the bots play round after round for whoever watches
 //!   --countdown S, --opening S   seconds the countdown and the start sequence last (3 and 9)
 //!   --build S, --stale S         Forts: seconds the build phase lasts (150; a rule of the game, not the map's), and a
@@ -83,6 +85,9 @@ pub struct Config {
     pub random: bool,
     /// The mode the lobby starts on (--mode: siege, forts, ffa, cards, kungfu or titan), None for the map's own.
     pub mode: Option<String>,
+    /// Whether everybody arrives in the shared fridge, where games are started and joined (not with --one-game, nor in
+    /// the demo).
+    pub rooms: bool,
     pub net: Net,
     /// The replays folder and how many it keeps (0: none recorded).
     pub replays: PathBuf,
@@ -114,7 +119,7 @@ fn packaged_root() -> Option<PathBuf> {
     resources.join("assets/maps").is_dir().then_some(resources)
 }
 fn usage() -> &'static str {
-    "hotdog-server [--host 127.0.0.1] [--port 8137] [--map <file>|<name>|random] [--mode siege|forts|ffa|cards|kungfu|titan] [--demo]\n              [--countdown S] [--opening S] [--build S] [--stale S] [--root DIR]\n              [--tick HZ] [--send HZ] [--json] [--lag MS] [--jitter MS] [--ping S] [--stats S] [--dev]\n              [--bots easy|normal|hard] [--tune \"mustard.speed=1.1 sniper.speed=12 ...\"]\n              [--replays DIR] [--replays-keep N]"
+    "hotdog-server [--host 127.0.0.1] [--port 8137] [--map <file>|<name>|random] [--mode siege|forts|ffa|cards|kungfu|titan] [--demo] [--one-game]\n              [--countdown S] [--opening S] [--build S] [--stale S] [--root DIR]\n              [--tick HZ] [--send HZ] [--json] [--lag MS] [--jitter MS] [--ping S] [--stats S] [--dev]\n              [--bots easy|normal|hard] [--tune \"mustard.speed=1.1 sniper.speed=12 ...\"]\n              [--replays DIR] [--replays-keep N]"
 }
 /// Reads the command line (without the program's name). An error says what is wrong, as the server prints it.
 pub fn parse(args: &[String]) -> Result<Config, String> {
@@ -132,7 +137,7 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
             return Err(usage().into());
         } else if arg == "--ws-port" || arg == "--tcp-port" {
             return Err(format!("{arg} is gone: one port serves the page, the game and the lobby; use --port\n{}", usage()));
-        } else if arg != "--demo" && arg != "--json" && arg != "--dev" {
+        } else if arg != "--demo" && arg != "--json" && arg != "--dev" && arg != "--one-game" {
             return Err(format!("Unknown option {arg}\n{}", usage()));
         }
     }
@@ -255,5 +260,5 @@ pub fn parse(args: &[String]) -> Result<Config, String> {
     };
     let keep = number("--replays-keep", 0, 100_000)?.map_or(crate::replay::KEEP, |n| n as usize);
     // (Fully Loaded has no Random: its one map is what the lobby starts on.)
-    Ok(Config { host, port, root, settings, map, file: named.filter(|_| !random), choice, random: random && !cards, mode, net, replays, keep })
+    Ok(Config { host, port, root, settings, map, file: named.filter(|_| !random), choice, random: random && !cards, mode, rooms: !has("--one-game") && !has("--demo"), net, replays, keep })
 }

@@ -14,8 +14,11 @@
 //! From a page:   {type:'hello',name,color,team?,token?}  {type:'profile',name?,color?}  {type:'ready',ready}
 //!                {type:'chat',text}  {type:'signal',to,data}  {type:'speaking',level}  {type:'mic',state}
 //!                {type:'team',team}  {type:'choose',mode?,map?,titan?}
+//!                {type:'game',action:'create'|'join'|'leave',name?,id?}: the hub's (hub.rs `arrange`), on a server with a fridge
 //! To a page:     {type:'welcome',id,token,colours,limits,history,mode,teams}
 //!                {type:'roster',stage,countdown,capacity,members,mode,leader,choice,playing,maps,...}
+//!                (on a server with a fridge also `room` {id,name,hall}, and in the fridge `games` [{id,name,mode,map,stage,
+//!                players,capacity,host}])
 //!                {type:'chat',from,name,color,text}  {type:'system',text}  {type:'notice',text}
 //!                {type:'signal',from,data}  {type:'voice',id,level}  {type:'error',message}
 //!
@@ -40,6 +43,12 @@
 //! 'random' (a person drawn), 'me', or another member's id), in the lobby only; the roster says the choice and the
 //! hotdog cast (`titan`). Bots and people drawn take turns, round after round (`Game::cast`).
 //!
+//! **The fridge and its games** (hub.rs): a server has many lobbies, each with its game. Everybody arrives in the hall
+//! (`hall`: the fridge, a lobby with `HALL` places whose game is played by `Rules::hall`, with no leader, no choice and
+//! nobody ready: its people walk about and talk), and a member goes from one lobby to another whole (`release`, then
+//! `adopt`: the same id, token, page and name). What a lobby's roster says of where it is among them is the hub's to
+//! write (`info`: `room`, and in the hall the `games` there are to join).
+//!
 //! The dev sandbox (a server started with --dev): the first game socket to join an empty game may ask for it
 //! (`sandbox`), and the game is built afresh by its rules on the map it names (or the one being played), with no
 //! lobby; when the last player has gone, the lobby's own game comes back (`unsandbox`).
@@ -58,6 +67,9 @@ use std::sync::Arc;
 
 /// The places in the lobby (in either mode: a Forts round has six hotdogs, so at least one is a bot).
 pub const CAPACITY: usize = 5;
+/// The places in the fridge everybody arrives in (the hall), and the most games there may be at once beside it.
+pub const HALL: usize = 64;
+pub const ROOMS: usize = 24;
 /// A member may send RATE.0 chat lines every RATE.1 milliseconds. A signalling message (a WebRTC offer, answer or
 /// candidate) is at most SIGNAL characters of JSON. HISTORY chat lines are kept for whoever arrives next. A voice
 /// level that is not renewed within QUIET milliseconds is silence. A member who gives no name is FALLBACK.
@@ -372,7 +384,14 @@ pub struct Lobby {
     pub game: Game,
     settings: Settings,
     pub members: BTreeMap<u32, Member>,
-    next_member: u32,
+    /// The id the next member is given (the hub keeps it rising across all its lobbies, so that no two members share
+    /// one).
+    pub next_member: u32,
+    /// How many members it holds (CAPACITY; the hall's is HALL), and whether it is the hall: no leader, no choice.
+    pub capacity: usize,
+    pub hall: bool,
+    /// What the hub adds to every roster: an object whose keys are the roster's too (`room`, the hall's `games`).
+    pub info: Value,
     history: Vec<Value>,
     /// The roster last sent ('' to send it again at the next tick).
     sent: String,
@@ -410,6 +429,9 @@ impl Lobby {
             settings,
             members: BTreeMap::new(),
             next_member: 1,
+            capacity: CAPACITY,
+            hall: false,
+            info: Value::Null,
             history: vec![],
             sent: String::new(),
             stage,
@@ -478,8 +500,8 @@ impl Lobby {
     pub fn player(&self, member: u32) -> Option<u32> {
         self.members.get(&member)?.player.filter(|p| self.game.player(*p).is_some())
     }
-    fn full(&self) -> bool {
-        self.members.len() >= CAPACITY
+    pub fn full(&self) -> bool {
+        self.members.len() >= self.capacity
     }
     /// The names nobody else may take: the other members' and the bots'.
     fn taken(&self, except: Option<u32>) -> Vec<String> {
@@ -614,6 +636,9 @@ impl Lobby {
     /// The leader, brought up to date: the one there is while they can lead, and otherwise the first who can, in the
     /// order they arrived. None for nobody.
     pub fn lead(&mut self) -> Option<u32> {
+        if self.hall {
+            return None;
+        }
         if let Some(current) = self.leader.and_then(|id| self.members.get(&id))
             && self.eligible(current) {
                 return Some(current.id);
@@ -1006,6 +1031,37 @@ impl Lobby {
             self.history.clear();
         }
     }
+    /// A member goes to another lobby (hub.rs): it is taken out whole, to be handed to that one (`adopt`). Those who
+    /// stay are told where it went (`to`).
+    pub fn release(&mut self, member: u32, to: &str) -> Option<Member> {
+        let mut m = self.members.remove(&member)?;
+        (m.player, m.level, m.lines) = (None, 0., vec![]);
+        self.system(&format!("{} went to {to}", m.name));
+        if self.members.is_empty() {
+            self.history.clear();
+        }
+        if self.leader == Some(member) {
+            self.leader = None;
+        }
+        self.sent.clear();
+        Some(m)
+    }
+    /// A member arrives from another lobby, as it was there: its id, token, page, colour and team asked for, and its
+    /// name while nobody here has it. The caller has seen that there is room.
+    pub fn adopt(&mut self, mut m: Member) -> u32 {
+        let taken = self.taken(None);
+        m.name = unique_name(&m.name, taken.iter().map(String::as_str));
+        let (id, name) = (m.id, m.name.clone());
+        self.next_member = self.next_member.max(id + 1);
+        self.members.insert(id, m);
+        self.system(&format!("{name} joined"));
+        self.sent.clear();
+        id
+    }
+    /// A line for one member's page alone.
+    pub fn notice(&self, member: u32, text: &str) {
+        self.tell(member, &json!({"type": "notice", "text": text}));
+    }
     fn tell(&self, member: u32, message: &Value) {
         if let Some(send) = self.members.get(&member).and_then(|m| m.send.as_ref()) {
             send.send_text(protocol::encode(message));
@@ -1206,7 +1262,7 @@ impl Lobby {
             "type": "roster",
             "stage": self.game.stage(),
             "countdown": self.game.countdown.map(|c| c.ceil().max(1.) as i64),
-            "capacity": CAPACITY,
+            "capacity": self.capacity,
             "leader": leader,
             "choice": self.choice.shown(),
             "playing": self.current.shown(),
@@ -1234,8 +1290,14 @@ impl Lobby {
             roster["titan"] = json!({"pick": self.titan.name(), "member": member, "player": player, "name": player.and_then(|p| self.game.player(p)).map(|p| p.name.clone())});
         }
         // The sandbox's rules, while it plays (the page shows them).
-        if self.game.rules().sandbox {
+        if self.game.rules().sandbox && !self.hall {
             roster["rules"] = json!(self.game.rules().text());
+        }
+        // Where this lobby is among the server's (the hub's to say).
+        if let Some(info) = self.info.as_object() {
+            for (key, value) in info {
+                roster[key.as_str()] = value.clone();
+            }
         }
         roster
     }
