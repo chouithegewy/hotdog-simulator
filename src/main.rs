@@ -47,6 +47,7 @@ mod quality;
 mod queries;
 mod ragdoll;
 mod reload;
+mod rooms;
 mod replay;
 mod runtime;
 mod scope;
@@ -98,6 +99,7 @@ fn main() {
     #[cfg(feature = "vr")]
     let present_mode = bevy::window::PresentMode::AutoNoVsync;
     let mut app = App::new();
+    let then = options.then.clone();
     app.insert_resource(lobby::Lobby::new(&options))
         .insert_resource(options)
         .insert_resource(level::MapTheme(map.theme.clone()))
@@ -144,6 +146,7 @@ fn main() {
         .add_plugins(gamepad::Plugin)
         .add_plugins(flat::Plugin)
         .add_plugins(hall::Plugin)
+        .add_plugins(rooms::Plugin)
         .add_plugins(smoke::Plugin)
         .add_plugins(bake::Plugin)
         .add_plugins(kungfu::Plugin)
@@ -201,8 +204,13 @@ fn main() {
                 .before(bevy::transform::TransformSystems::Propagate)
                 .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
         )
-        .add_systems(Last, telemetry::sample)
-        .run();
+        .add_systems(Last, telemetry::sample);
+    if !then.is_empty() {
+        app.insert_resource(rooms::Intro::new(then));
+    }
+    app.run();
+    // (The intro over, the game starts again as the server's: rooms.rs.)
+    rooms::again();
 }
 
 fn build_scene(

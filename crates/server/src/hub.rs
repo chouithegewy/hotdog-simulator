@@ -483,6 +483,13 @@ impl Hub {
             return self.join(id, message);
         };
         let member = peer.member;
+        // A client without a page starts, joins and leaves games here, as a page does on its lobby socket.
+        if is(message, "game") {
+            if let Some(member) = member.filter(|_| self.maker.is_some()) {
+                self.arrange(member, r, message);
+            }
+            return;
+        }
         let (tick, hz) = (self.tick, self.net.tick);
         let Hub { rooms, peers, .. } = self;
         let room = &mut rooms[r];
@@ -526,7 +533,7 @@ impl Hub {
     /// member (and so leads it); a game is joined from the fridge or from another game; leaving a game goes back to the
     /// fridge. Whoever is refused is told why.
     fn arrange(&mut self, member: u32, from: usize, message: &Value) {
-        let notice = |hub: &Hub, text: &str| hub.rooms[from].lobby.notice(member, text);
+        let notice = |hub: &Hub, text: &str| hub.notice(from, member, text);
         match message.get("action").and_then(Value::as_str) {
             Some("create") => {
                 if !self.rooms[from].hall {
@@ -558,6 +565,15 @@ impl Hub {
             _ => {}
         }
     }
+    /// Tells a member something: on its page, and on a game socket that came without one.
+    fn notice(&self, r: usize, member: u32, text: &str) {
+        self.rooms[r].lobby.notice(member, text);
+        if !self.peers.values().any(|peer| peer.page && peer.member == Some(member)) {
+            for peer in self.peers.values().filter(|peer| !peer.page && peer.member == Some(member)) {
+                peer.outbox.send_text(protocol::encode(&json!({"type": "notice", "text": text})));
+            }
+        }
+    }
     /// A new game's room, called `name`: where it is among the rooms, or None when the server holds no more.
     fn open(&mut self, name: String) -> Option<usize> {
         if self.rooms.len() > lobby::ROOMS {
@@ -583,7 +599,7 @@ impl Hub {
         }
         if self.rooms[to].lobby.full() {
             let text = if self.rooms[to].hall { "The fridge is full." } else { "That game is full." };
-            self.rooms[from].lobby.notice(member, text);
+            self.notice(from, member, text);
             return false;
         }
         let socket = self.peers.iter().find(|(_, peer)| !peer.page && peer.member == Some(member)).map(|(id, peer)| (*id, peer.player));
@@ -624,6 +640,7 @@ impl Hub {
                 for told in room.context() {
                     peer.outbox.send_text(told);
                 }
+                peer.outbox.send_text(room_text(&room.lobby.info));
             }
             None => {
                 peer.player = None;
@@ -663,12 +680,16 @@ impl Hub {
             self.rooms[r].lobby.game.commands(player, &batch.commands);
         }
     }
-    /// The room a game socket that came without a page (the native client) plays in: the only one there is; or, on a
-    /// server with a fridge, the first game still in its lobby with a place free, or else a new one (such a client has
-    /// no page to start or join a game with), or else the fridge.
+    /// The room a game socket that came without a page (the native client) arrives in: the only one there is; or, on a
+    /// server with a fridge, the fridge, like everybody else (it starts and joins games with `game` messages on its
+    /// game socket, and is told the games there are: `room_text`); with the fridge full, the first game still in its
+    /// lobby with a place free, or else a new one.
     fn guest_room(&mut self) -> usize {
         if self.maker.is_none() {
             return 0;
+        }
+        if let Some(hall) = self.rooms.iter().position(|room| room.hall && !room.lobby.full()) {
+            return hall;
         }
         let waiting = self.rooms.iter().position(|room| !room.hall && room.lobby.game.phase == crate::game::Phase::Lobby && !room.lobby.full());
         waiting.or_else(|| self.open(format!("Game {}", self.next_room))).unwrap_or(0)
@@ -729,6 +750,9 @@ impl Hub {
         for told in room.context() {
             outbox.send_text(told);
         }
+        if self.maker.is_some() {
+            outbox.send_text(room_text(&room.lobby.info));
+        }
         let frame = room.lobby.frame();
         let state = Arc::new(frame.state());
         send_frame(peer, &room.lobby, &frame, &state, state.checksum(), self.tick, room.game);
@@ -784,6 +808,11 @@ impl Hub {
             }
             if room.lobby.info != info {
                 room.lobby.info = info;
+                // (The pages read it in their roster; a game socket is told beside its frames.)
+                let told = room_text(&room.lobby.info);
+                for peer in self.peers.values().filter(|peer| !peer.page && peer.player.is_some() && peer.room == room.id) {
+                    peer.outbox.send_text(told.clone());
+                }
             }
         }
     }
@@ -945,6 +974,15 @@ impl Hub {
 }
 /// What the fridge everybody arrives in is called.
 pub const FRIDGE: &str = "The fridge";
+/// Where a game socket is, on a server with a fridge (`{type:'room',room:{id,name,hall},games?}`: `Hub::tidy_info`'s
+/// words; in the fridge the games there are to join), for a client without a page to show and choose from.
+pub fn room_text(info: &Value) -> String {
+    let mut told = info.clone();
+    if told.is_object() {
+        told["type"] = json!("room");
+    }
+    protocol::encode(&told)
+}
 /// A game socket's `cards` (`{type:'cards',action:'flip'|'stop'|'target',seat?}`) from the hotdog `player`: the seat
 /// that acts is that hotdog's own place among the players, whatever the message says; `seat` is only the hotdog a
 /// `target` picks, a whole number below the number of seats. Anything else (another action, a `seat` that is

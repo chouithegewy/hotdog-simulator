@@ -46,6 +46,11 @@ pub struct Options {
     pub replays_dir: String,
     /// In a browser `?check`: the page may read the game's state (`window.hotdogState`, telemetry.rs) and test hooks.
     pub check: bool,
+    /// Natively, started with nothing asked of it: the server to join once the intro is over or skipped (rooms.rs,
+    /// `Intro`), `HOTDOG_SERVER` or the public one. Empty when anything else was asked (`--offline` for single player,
+    /// `--connect`, `--demo`, `--skip-intro`, `--map`, `--rules`, `--replay`, `--profile`, `--tutorial`), when the
+    /// menu's choice was to play offline, in a headset and in a browser (whose page arrives in the fridge itself).
+    pub then: String,
 }
 /// What `Options::connect` is while a replay is watched: no server, the file's stream instead (network.rs).
 pub const REPLAY: &str = "replay:";
@@ -69,7 +74,14 @@ impl Options {
                     .unwrap_or_default()
             };
             let demo = args.iter().any(|s| s == "--demo");
+            let asked = ["--demo", "--skip-intro", "--connect", "--offline", "--map", "--rules", "--replay", "--profile", "--tutorial"].iter().any(|flag| args.iter().any(|s| s == flag));
+            let then = if asked || cfg!(target_os = "android") || cfg!(feature = "vr") || cfg!(test) || online_choice().is_some() {
+                String::new()
+            } else {
+                std::env::var("HOTDOG_SERVER").ok().filter(|server| !server.is_empty()).unwrap_or_else(|| PUBLIC_SERVER.into())
+            };
             Self {
+                then,
                 // Multiplayer starts in the lobby, never with the breakfast scene.
                 skip_intro: demo || args.iter().any(|s| s == "--skip-intro") || args.iter().any(|s| s == "--connect") || vr_knob("intro").as_deref() == Some("0") || vr_knob("connect").is_some() || online().is_some(),
                 profile: args.iter().any(|s| s == "--profile"),
@@ -172,13 +184,17 @@ pub fn android() {
 /// [`ONLINE_KEY`] and read at the next start. `HOTDOG_SERVER` names another server.
 pub const PUBLIC_SERVER: &str = "wss://hotdog-simulator.chilos.dev/ws";
 pub const ONLINE_KEY: &str = "online";
+/// What the menu's PLAY ONLINE or PLAY OFFLINE chose last time, if either was ever chosen.
+#[cfg(not(target_arch = "wasm32"))]
+fn online_choice() -> Option<bool> {
+    let file = crate::prefs::settings_file()?;
+    let text = std::fs::read_to_string(file).ok()?;
+    Some(serde_json::from_str::<serde_json::Value>(&text).ok()?.get(ONLINE_KEY)?.as_str()? == "1")
+}
 /// The server to join because the menu said so last time, if it did.
 #[cfg(not(target_arch = "wasm32"))]
 fn online() -> Option<String> {
-    let file = crate::prefs::settings_file()?;
-    let text = std::fs::read_to_string(file).ok()?;
-    let on = serde_json::from_str::<serde_json::Value>(&text).ok()?.get(ONLINE_KEY)?.as_str()? == "1";
-    on.then(|| std::env::var("HOTDOG_SERVER").ok().filter(|server| !server.is_empty()).unwrap_or_else(|| PUBLIC_SERVER.into()))
+    online_choice()?.then(|| std::env::var("HOTDOG_SERVER").ok().filter(|server| !server.is_empty()).unwrap_or_else(|| PUBLIC_SERVER.into()))
 }
 
 /// A check's switch of the virtual reality build (vr.rs, `knob`); none in any other.

@@ -365,6 +365,16 @@ pub fn receive(world: &mut World) {
                             crate::griddle::hear(world, &v);
                             None
                         }
+                        // On a server with a fridge: where this client is and the games there are, and what was refused
+                        // (rooms.rs; a page reads them in its roster and never sees these).
+                        "room" => {
+                            world.resource_mut::<crate::rooms::Rooms>().hear(&v);
+                            None
+                        }
+                        "notice" => {
+                            world.resource_mut::<crate::rooms::Rooms>().refused(&v, now as f32);
+                            None
+                        }
                         "error" => {
                             net.status = v["message"].as_str().unwrap_or("Disconnected").into();
                             warn!("{}", net.status);
@@ -492,6 +502,10 @@ pub fn send(world: &mut World) {
             if shot.owner != me {
                 crate::arena::remote_shot(world, Vec3::from_array(shot.a), Vec3::from_array(shot.b), shot.projectile == 0, shot.weapon);
             }
+        }
+        // The fridge's keys (rooms.rs): a game started, joined or left.
+        for ask in world.get_resource_mut::<crate::rooms::Rooms>().map(|mut rooms| rooms.take()).unwrap_or_default() {
+            net.send(Outgoing::Text(ask));
         }
         // Enter in the lobby (see lobby.rs): ready, or not.
         if let Some(ready) = world.resource_mut::<crate::lobby::Lobby>().take_wish() {

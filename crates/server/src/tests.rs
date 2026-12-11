@@ -3537,14 +3537,35 @@ fn everybody_arrives_in_the_fridge_walks_there_unhurt_and_starts_joins_and_leave
     turn(&mut hub);
     assert_eq!(hub.rooms.len(), 1);
     assert_eq!(roster(&bo_page)["games"], json!([]));
-    // A game socket with no page (the native client) is put in a game of its own, and the next one with it.
+    // A game socket with no page (the native client) arrives in the fridge too, is told where it is and the games
+    // there are, and starts, joins and leaves games with the same words on its game socket.
     let guest = socket(&mut hub, 9, json!({"type": "join", "version": 12, "name": "Cy", "json": true}));
     let other = socket(&mut hub, 10, json!({"type": "join", "version": 12, "name": "Di", "json": true}));
     turn(&mut hub);
-    assert!(texts(&guest, "welcome")[0]["map"].as_str().unwrap().contains("\"name\": \"Counter Siege\""));
+    assert!(texts(&guest, "welcome")[0]["map"].as_str().unwrap().contains("\"name\": \"The Fridge\""));
+    let told = texts(&guest, "room").pop().unwrap();
+    assert_eq!((told["room"]["hall"].clone(), told["games"].clone()), (json!(true), json!([])));
+    assert_eq!((hub.rooms.len(), hub.rooms[0].lobby.members.len()), (1, 3));
+    say(&mut hub, 9, json!({"type": "game", "action": "create", "name": "Cy's table"}));
+    turn(&mut hub);
+    assert!(texts(&guest, "map").pop().unwrap()["map"].as_str().unwrap().contains("\"name\": \"Counter Siege\""));
+    let told = texts(&guest, "room").pop().unwrap();
+    assert_eq!((told["room"]["hall"].clone(), told["room"]["name"].clone(), told.get("games")), (json!(false), json!("Cy's table"), None));
+    let listed = texts(&other, "room").pop().unwrap()["games"].clone();
+    assert_eq!((listed[0]["name"].clone(), listed[0]["players"].clone(), listed[0]["host"].clone()), (json!("Cy's table"), json!(1), Value::Null), "a client without a page chooses nothing, so it leads nothing");
+    assert_eq!(roster(&bo_page)["games"][0]["players"], 1);
+    say(&mut hub, 10, json!({"type": "game", "action": "join", "id": listed[0]["id"]}));
+    turn(&mut hub);
     assert_eq!((hub.rooms.len(), hub.rooms[1].lobby.members.len()), (2, 2));
-    assert!(texts(&other, "error").is_empty());
-    assert_eq!(roster(&bo_page)["games"][0]["players"], 2);
+    assert_eq!(texts(&other, "room").pop().unwrap()["room"]["name"], "Cy's table");
+    say(&mut hub, 10, json!({"type": "game", "action": "join", "id": 999}));
+    assert_eq!(texts(&other, "notice").pop().unwrap()["text"], "That game is over.");
+    say(&mut hub, 10, json!({"type": "game", "action": "leave"}));
+    say(&mut hub, 9, json!({"type": "game", "action": "leave"}));
+    turn(&mut hub);
+    assert_eq!((hub.rooms.len(), hub.rooms[0].lobby.members.len()), (1, 3));
+    assert_eq!((texts(&guest, "room").pop().unwrap()["room"]["hall"].clone(), texts(&guest, "room").pop().unwrap()["games"].clone()), (json!(true), json!([])));
+    assert!(texts(&other, "error").is_empty() && texts(&guest, "error").is_empty());
 }
 #[test]
 fn a_game_that_is_full_takes_nobody_else_and_the_server_holds_only_so_many_games() {
