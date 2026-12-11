@@ -129,8 +129,28 @@ pub const STIM_WAIT: f32 = 20.;
 pub const HOTDOG_RADIUS: f64 = 0.045;
 pub const BITE: f32 = 0.125;
 pub const STAND_OFF: f32 = 0.10;
-/// A zombie's body in `Feast::bodies` has the id CAT + the zombie's own; a hotdog's body has the hotdog's.
-pub const CAT: u32 = 100;
+/// A zombie's body in `Feast::bodies` has the id CAT + the zombie's own; a hotdog's body has the hotdog's. (Above
+/// every hotdog's id there can be, `rules::HOTDOGS_MOST`: at 100, as it was, the hotdogs from the hundredth on were
+/// taken for zombies that are not there, and lost their bodies at every `embody`.)
+pub const CAT: u32 = 1000;
+const _: () = assert!(CAT as usize > crate::rules::HOTDOGS_MOST);
+/// The bodies' echo is asked for every hotdog many times a step: its keys are ids, which need no scrambling.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Plain(u64);
+impl std::hash::Hasher for Plain {
+    fn finish(&self) -> u64 {
+        self.0.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = self.0 << 8 | *byte as u64;
+        }
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.0 = n as u64;
+    }
+}
+pub(crate) type Echo = HashMap<u32, [f32; 3], std::hash::BuildHasherDefault<Plain>>;
 // Where zombies stand to bite: eight places round their hotdog at the stand-off, then eight more one rank
 // out for those who must wait their turn; each is [x, z of the direction, distance]. A zombie walks straight
 // in once it is within 30 degrees of its place as seen from the hotdog; until then it goes round the back of
@@ -848,7 +868,7 @@ pub struct Feast {
     /// they fall, and blasts throw them. `bodies.config.open_edge` lets a throw carry one off the counter.
     pub bodies: actor::World,
     /// Where each body was last reported, so a position written into a player or a zombie from outside shows.
-    pub(crate) echo: HashMap<u32, [f32; 3]>,
+    pub(crate) echo: Echo,
     /// The map's loose objects (the bowl, crates, pillows...), as rigid bodies: see props.rs. They fall under
     /// the bodies' gravity, are shoved by hotdogs and zombies, stop rounds (or, a light one, slow them: see
     /// LIGHT_SPEED) and are nudged by them, are thrown
@@ -983,7 +1003,7 @@ impl Feast {
             turret_yaw: posts.iter().map(|post| post.2).collect(),
             posts,
             bodies,
-            echo: HashMap::new(),
+            echo: Echo::default(),
             props,
             knocks: vec![],
             next_knock: 1,
@@ -1122,6 +1142,11 @@ impl Feast {
     /// into a player or a zombie (a start, a spawn, a test) puts its body there.
     pub(crate) fn embody(&mut self) {
         let _t = crate::prof::span("embody");
+        // It is asked for at every walk, jump and step of every hotdog, and nearly always finds nothing to do: that is
+        // looked for first, in one pass over the roster and the bodies side by side (both are in the order of their ids).
+        if self.embodied() {
+            return;
+        }
         let Feast { players, enemies, bodies, echo, .. } = self;
         let mut keep = |id: u32, p: [f32; 3], cat: bool| {
             if bodies.get(id).is_some() && echo.get(&id) == Some(&p) {
@@ -1144,7 +1169,8 @@ impl Feast {
         }
         bodies.actors.retain(|body| {
             if body.id < CAT {
-                players.iter().any(|p| p.id == body.id && p.alive)
+                // (The roster is in the order of its ids from 1, nearly always: looked at there first.)
+                players.get(body.id as usize - 1).filter(|p| p.id == body.id).map_or_else(|| players.iter().any(|p| p.id == body.id && p.alive), |p| p.alive)
             } else {
                 enemies.iter().any(|e| CAT + e.id == body.id && e.forming <= 0.)
             }
@@ -1158,6 +1184,26 @@ impl Feast {
         }
         // The titan's body is its size and held where titan.rs has it.
         self.titan_body();
+    }
+    /// Whether the bodies are already what `embody` would make them: a body for every living hotdog and formed zombie
+    /// and no other, each where its echo says the roster has it, lying or crouching as the roster says. (With a titan,
+    /// whose body titan.rs keeps, never: `embody` does its work.)
+    fn embodied(&self) -> bool {
+        if self.titan.is_some() {
+            return false;
+        }
+        let mut bodies = self.bodies.actors.iter();
+        for p in self.players.iter().filter(|p| p.alive) {
+            if !bodies.next().is_some_and(|body| body.id == p.id && body.prone == p.prone && body.crouch == p.crouch) || self.echo.get(&p.id) != Some(&p.p) {
+                return false;
+            }
+        }
+        for e in self.enemies.iter().filter(|e| e.forming <= 0.) {
+            if !bodies.next().is_some_and(|body| body.id == CAT + e.id) || self.echo.get(&(CAT + e.id)) != Some(&e.p) {
+                return false;
+            }
+        }
+        bodies.next().is_none()
     }
     /// Copies where the bodies are, and how they are moving, back into the roster.
     pub(crate) fn report(&mut self) {

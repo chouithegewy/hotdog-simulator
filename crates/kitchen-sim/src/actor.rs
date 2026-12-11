@@ -852,11 +852,20 @@ impl World {
         let at = self.actors.iter().position(|actor| actor.id == id)?;
         Some(self.actors.remove(at))
     }
+    /// Where the character with this id is among `actors`. `add` keeps them in the order of their ids, so it is looked
+    /// for by halving; a list put together some other way (the field is public) is searched from end to end.
+    fn at(&self, id: u32) -> Option<usize> {
+        match self.actors.binary_search_by_key(&id, |actor| actor.id) {
+            Ok(at) => Some(at),
+            Err(_) if self.actors.is_sorted_by_key(|actor| actor.id) => None,
+            Err(_) => self.actors.iter().position(|actor| actor.id == id),
+        }
+    }
     pub fn get(&self, id: u32) -> Option<&Actor> {
-        self.actors.iter().find(|actor| actor.id == id)
+        self.at(id).map(|at| &self.actors[at])
     }
     pub fn get_mut(&mut self, id: u32) -> Option<&mut Actor> {
-        self.actors.iter_mut().find(|actor| actor.id == id)
+        self.at(id).map(|at| &mut self.actors[at])
     }
 
     /// Advances every character by `dt` seconds on `level`. Intervals longer than `config.max_dt` are cut

@@ -158,6 +158,8 @@ struct Stats {
     steps: u64,
     step: Duration,
     worst: Duration,
+    /// Of the steps' time: the games, the lobbies, and what was told beside the frames.
+    parts: [Duration; 3],
     sends: u64,
     send: Duration,
     behind: u64,
@@ -755,7 +757,9 @@ impl Hub {
         }
         let frame = room.lobby.frame();
         let state = Arc::new(frame.state());
-        send_frame(peer, &room.lobby, &frame, &state, state.checksum(), self.tick, room.game);
+        let game = &room.lobby.game;
+        let (ack, mine) = (game.applied(player), game.player(player).filter(|p| p.alive).and(game.feast.body(player)).map(Mine::of));
+        send_frame(peer, &frame, &state, state.checksum(), self.tick, room.game, ack, mine);
     }
     fn closed(&mut self, id: u64) {
         let Some(peer) = self.peers.remove(&id) else {
@@ -829,12 +833,19 @@ impl Hub {
         }
         let (tick, hz) = (self.tick, self.net.tick);
         let Hub { rooms, peers, games, .. } = self;
+        // (Where a step's time goes, for --stats: the games, the lobbies, and what is told beside the frames.)
+        let mut parts = [Duration::ZERO; 3];
         for room in rooms.iter_mut() {
+            let before = Instant::now();
             room.lobby.game.tick(1. / hz as f32);
+            parts[0] += before.elapsed();
             if !due {
                 continue;
             }
-            if let Some(seats) = room.lobby.tick() {
+            let before = Instant::now();
+            let next = room.lobby.tick();
+            parts[1] += before.elapsed();
+            if let Some(seats) = next {
                 *games += 1;
                 room.renew(*games);
                 let told = (!room.lobby.game.feast.tune.text().is_empty()).then(|| room.tuning());
@@ -858,12 +869,17 @@ impl Hub {
                     }
                 }
             }
+            let before = Instant::now();
             room.tell_cards(peers, tick);
             room.tell_griddles(peers, tick, hz);
             room.tell_kungfu(peers, tick);
             room.tell_titan(peers, tick, hz);
             room.tell_ammo(peers, tick);
             room.tell_smoke(peers, tick);
+            parts[2] += before.elapsed();
+        }
+        for (total, part) in self.stats.parts.iter_mut().zip(parts) {
+            *total += part;
         }
         let spent = started.elapsed();
         self.stats.steps += 1;
@@ -886,8 +902,33 @@ impl Hub {
             let frame = room.lobby.frame();
             let state = Arc::new(frame.state());
             let checksum = state.checksum();
-            for peer in peers.values_mut().filter(|peer| peer.room == room.id && peer.player.is_some()) {
-                send_frame(peer, &room.lobby, &frame, &state, checksum, tick, room.game);
+            // What each is told of its own hotdog is read here; the encoding, which is nearly all of the work, is shared
+            // out over a few threads when there are many to encode for (a round of many hotdogs: each frame is
+            // encoded against what its own socket acknowledged, so there is one encoding a socket).
+            let game = &room.lobby.game;
+            let mut work: Vec<(&mut Peer, u32, Option<Mine>)> = peers
+                .values_mut()
+                .filter(|peer| peer.room == room.id)
+                .filter_map(|peer| peer.player.map(|player| (player, peer)))
+                .map(|(player, peer)| (peer, game.applied(player), game.player(player).filter(|p| p.alive).and(game.feast.body(player)).map(Mine::of)))
+                .collect();
+            let threads = if work.len() < SHARED_FROM { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).clamp(1, ENCODERS) };
+            let (frame, state, era) = (&frame, &state, room.game);
+            if threads == 1 {
+                for (peer, ack, mine) in work {
+                    send_frame(peer, frame, state, checksum, tick, era, ack, mine);
+                }
+            } else {
+                let share = work.len().div_ceil(threads);
+                std::thread::scope(|scope| {
+                    for part in work.chunks_mut(share) {
+                        scope.spawn(move || {
+                            for (peer, ack, mine) in part.iter_mut() {
+                                send_frame(peer, frame, state, checksum, tick, era, *ack, *mine);
+                            }
+                        });
+                    }
+                });
             }
             // The replay: the same shared frame, for a spectator (replay.rs), while anybody plays.
             room.replays.frame(&room.lobby, room.game, tick, hz, playing, &frame, &state);
@@ -917,10 +958,13 @@ impl Hub {
         let whole: u64 = streams.iter().map(|s| s.whole).sum();
         let bytes: u64 = streams.iter().map(|s| s.bytes).sum();
         println!(
-            "stats: {} steps, {:.3} ms a step (worst {:.3}), {:.3} ms a round of frames, {} late; {} rooms, {} game sockets, KB/s each [{}], {:.0} bytes a frame, {} whole of {}; {} enemies; rss {:.1} MB",
+            "stats: {} steps, {:.3} ms a step (worst {:.3}; the games {:.3}, the lobbies {:.3}, told beside the frames {:.3}), {:.3} ms a round of frames, {} late; {} rooms, {} game sockets, KB/s each [{}], {:.0} bytes a frame, {} whole of {}; {} enemies; rss {:.1} MB",
             s.steps,
             ms(s.step, s.steps),
             s.worst.as_secs_f64() * 1000.,
+            ms(s.parts[0], s.steps),
+            ms(s.parts[1], s.steps),
+            ms(s.parts[2], s.steps),
             ms(s.send, s.sends),
             s.behind,
             self.rooms.len(),
@@ -1066,13 +1110,11 @@ pub fn smoke_text(clouds: &[kitchen_sim::feast::Smoke]) -> String {
 }
 /// One game socket's frame: the shared `frame` (and its `state`) with this client's ack and body, encoded against
 /// what it acknowledged (or as JSON), with the shots, splats and knocks it has not been told of yet.
-fn send_frame(peer: &mut Peer, lobby: &Lobby, frame: &Frame, state: &Arc<State>, checksum: u32, tick: u32, game: u64) {
-    let Some(player) = peer.player else {
-        return;
-    };
-    let g = &lobby.game;
-    let ack = g.applied(player);
-    let mine = g.player(player).filter(|p| p.alive).and(g.feast.body(player)).map(Mine::of);
+/// How many game sockets in a room before their frames are encoded on several threads, and on how many at most.
+const SHARED_FROM: usize = 32;
+const ENCODERS: usize = 8;
+#[allow(clippy::too_many_arguments)]
+fn send_frame(peer: &mut Peer, frame: &Frame, state: &Arc<State>, checksum: u32, tick: u32, game: u64, ack: u32, mine: Option<Mine>) {
     let stream = &mut peer.stream;
     if stream.json {
         let mut value = serde_json::to_value(frame).unwrap_or_default();

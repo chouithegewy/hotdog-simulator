@@ -979,6 +979,28 @@ mod tests {
     }
 
     #[test]
+    fn a_hotdog_past_the_hundredth_keeps_its_body_from_step_to_step_and_is_no_zombies() {
+        let mut f = siege("mode=ffa ammo=inf hotdogs=128");
+        assert_eq!(f.players.len(), 128);
+        for p in &mut f.players {
+            p.bot = false;
+        }
+        f.embody();
+        assert!((1..=128).all(|id| f.body(id).is_some()), "every hotdog has a body");
+        // Thrown, hotdog 120 is still flying a step later: its body is the one that was thrown, not one made anew.
+        f.bodies.impulse(120, [0., 1.2, 0.]);
+        let before = f.body(120).unwrap().velocity();
+        assert!(before.y > 1.);
+        f.embody();
+        f.walk(120, glam::Vec2::ZERO, 0.);
+        f.embody();
+        assert_eq!(f.body(120).unwrap().velocity(), before);
+        f.tick(1. / 60.);
+        let p = f.player(120).unwrap();
+        assert!(p.v[1] > 0.5 && !p.grounded, "{:?}", p.v);
+        assert!(f.enemies.is_empty() && f.bodies.actors.len() == 128);
+    }
+    #[test]
     fn the_hall_is_a_free_for_all_without_bots_where_nobody_is_hurt_and_its_rules_are_written_back_the_same() {
         let rules = Rules::hall(24);
         assert_eq!(rules.text(), "sandbox hall mode=ffa hotdogs=24 ammo=inf god bots=0");

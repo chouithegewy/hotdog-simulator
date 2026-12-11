@@ -649,7 +649,7 @@ A "SANDBOX" badge shows in the corner. **`/dev.html`** on the server composes th
 
 ### Many hotdogs
 
-A trial of Free For All with far more than five hotdogs, on far larger maps. `hotdogs=N` among the rules (2 to 256: `?play&mode=ffa&hotdogs=64`, `--rules "mode=ffa hotdogs=64"`) sets how many there are, bots in every place nobody plays; the lobby does not offer it and the server still seats five people. `node tools/big-maps.mjs assets/maps/counter-siege.json OUT_DIR 2x4 3x8 4x11` lays a map out again and again as one large counter (within the map format's limits: 16 starts, 256 pickups).
+A trial of Free For All with far more than five hotdogs, on far larger maps. `hotdogs=N` among the rules (2 to 256: `?play&mode=ffa&hotdogs=64`, `--rules "mode=ffa hotdogs=64"`) sets how many there are, bots in every place nobody plays; the lobby does not offer it and a game's lobby still seats five people (a `--dev` server's sandbox seats as many as it has hotdogs: see the swarm below). `node tools/big-maps.mjs assets/maps/counter-siege.json OUT_DIR 2x4 3x8 4x11` lays a map out again and again as one large counter (within the map format's limits: 16 starts, 256 pickups).
 
 `STRESS_MAPS=OUT_DIR cargo test --release --manifest-path crates/kitchen-sim/Cargo.toml -- --ignored many_hotdogs --nocapture` plays 30 seconds of an all-bot round for each case at the server's 60 steps a second and prints what a step costs, and what a frame would cost to make and to send to a client that acknowledges every frame (`crates/kitchen-sim/src/stress_tests.rs`; `STRESS_SPANS=1` adds where the time went). On a Ryzen 9 5950X, one thread:
 
@@ -660,6 +660,17 @@ A trial of Free For All with far more than five hotdogs, on far larger maps. `ho
 | 2x4 (39 m²) | 64 | 0.19 ms | 1.0 ms | 17.9 KB/s | 3% |
 | 3x8 (118 m²) | 128 | 0.63 ms | 4.2 ms | 32.2 KB/s | 11% |
 | 4x11 (215 m²) | 256 | 1.76 ms | 8.0 ms | 54.6 KB/s | 34% |
+
+**With people on real sockets.** `cargo run --release --example swarm --manifest-path crates/server/Cargo.toml -- ws://HOST:PORT/ws 256 30 "mode=ffa hotdogs=256"` is that many players at once against a running `hotdog-server --one-game --dev --stats 10 [--map MAP.json]` (`crates/server/examples/swarm.rs`): each a WebSocket that joins as a client without a page, decodes every frame against the frames it acknowledged, as the game does, and sends a command a step (walking, turning, jumping, the trigger held a third of the time). A `--dev` server's sandbox of `hotdogs=N` seats a person in every place. The same machine ran the server and the players, over loopback, 30 seconds a case:
+
+| Map | People | Step, mean (worst) | A round of frames | Each got | Each was sent | Server |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2x4 (39 m²) | 64 | 0.7 ms (1.7) | 0.8 ms | 30 frames/s, none late | 50 KB/s | well under a core |
+| 3x8 (118 m²) | 128 | 2.3 ms (8.1) | 2.3 ms | 30 frames/s | 103 KB/s | well under a core |
+| Counter Siege (5 m²) | 256 | 6.9 ms (30.9) | 4.7 ms | 30 frames/s | 170 KB/s | about a core |
+| 4x11 (215 m²) | 256 | 10.0 ms (35.8) | 7.7 ms | 30 frames/s, the longest wait 97 ms | 193 KB/s | a core, and the encoders' threads |
+
+Nobody was refused or dropped, no frame failed to decode and none had to be sent whole again. Two things had to change for 256 to hold the server's 30 frames a second (before them each player got 7 to 10): a hotdog's body was looked for, and the bodies checked against the roster, from end to end at every walk of every hotdog, and from the hundredth hotdog on a body was taken for a zombie's and made anew every time (zombies' bodies were numbered from 100: now from 1000, above every hotdog there can be), which cost 17 ms a step with everybody standing still; and a round of frames, one encoding for each socket, took 20 ms on the game's one thread and is now shared over up to eight when a room has 32 sockets or more. `--stats` now says where a step went (the games, the lobbies, what is told beside the frames). What is left is the step itself, on one thread: at 256 on the largest map it is 10 ms of the 16.7 there are, with worst steps of 36 ms, and each player is sent 190 KB/s, which a home connection carries but a phone's may not; sending a player only the hotdogs near it would cut that, and is not done. It was not tried over a real network, with real latency or loss, or with 256 browsers drawing it.
 
 Those are bots only: no sockets, no people's commands, and every client sent every hotdog. What a hotdog coming back costs was the limit before this trial: its search for a safe spot held every spot of the map against every rival (65 ms a respawn with 128 hotdogs on the largest map, steps of 250 ms); it now keeps the rivals in a grid, looks at those near a spot first and never at one beyond a line of sight's reach, and gives up on a safe spot after the 512 best (`spawns.rs` `haven`; a test holds its answers to the first version's). In a browser (WebGL 2, 1280×720, an Arc B580, single player, which runs the round itself) 64 hotdogs hold 60 frames a second at High, and 256 hold it at Lowest and Blocks but manage about 20 at High.
 

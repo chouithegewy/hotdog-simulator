@@ -575,6 +575,8 @@ impl Lobby {
         // (Listed as the mode the game plays: the rules', where the map can hold it, or else the map's own.)
         let entry = entry.played_as(if game.rules().cards { CARDS } else { game.feast.mode().name() });
         game.feast.round = self.game.feast.round + 1;
+        // (A sandbox of many hotdogs, `hotdogs=`, has a place for somebody in each: the lobby holds as many.)
+        self.capacity = self.capacity.max(game.feast.players.len());
         self.game = game;
         if self.before.is_none() {
             self.before = Some((self.current.clone(), self.choice.clone()));
@@ -592,6 +594,9 @@ impl Lobby {
         let mut game = Game::with_rules(map, &self.settings, rules_for(&current));
         game.feast.round = self.game.feast.round + 1;
         self.game = game;
+        if !self.hall {
+            self.capacity = CAPACITY;
+        }
         (self.current, self.choice) = (current, choice);
         self.sent.clear();
     }
