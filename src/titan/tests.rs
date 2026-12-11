@@ -829,7 +829,7 @@ fn online_a_small_hotdog_is_stopped_by_the_titans_ghost() {
     let mut body = Actor { radius: kitchen_sim::feast::HOTDOG_RADIUS, ..Actor::hotdog(me, start.as_dvec3().to_array()) };
     body.grounded = true;
     ghosts.add(body);
-    let ctx = Context { me, dt: 1. / 60., stim: false, burden: 1., kungfu: None, titan: None };
+    let ctx = Context { me, dt: 1. / 60., stim: false, burden: 1., kungfu: None, titan: None, riding: false };
     let mut predictor = Predictor::default();
     // Walking straight at it (+x) for three seconds.
     let yaw = -std::f32::consts::FRAC_PI_2;

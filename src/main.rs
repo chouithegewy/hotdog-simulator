@@ -62,6 +62,7 @@ mod topsy;
 mod touch;
 mod tune;
 mod ultra;
+mod vehicles;
 mod viewmodel;
 mod visuals;
 #[cfg(feature = "vr")]
@@ -147,6 +148,7 @@ fn main() {
         .add_plugins(flat::Plugin)
         .add_plugins(hall::Plugin)
         .add_plugins(rooms::Plugin)
+        .add_plugins(vehicles::Plugin)
         .add_plugins(smoke::Plugin)
         .add_plugins(bake::Plugin)
         .add_plugins(kungfu::Plugin)

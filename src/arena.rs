@@ -2020,6 +2020,12 @@ pub fn tick(world: &mut World) {
         // Titan, as the titan (titan_input, below): its moves on the keys of the trigger, the aim, the melee and the stim
         // (controls.rs, the TITAN tab). It has no gun, takes no stim, lies prone, picks up, carries or eats nothing.
         let giant = !options.demo && crate::titan::titan_id(&g) == Some(g.me());
+        // On a vehicle (kitchen_sim::vehicles; vehicle_input, below): the stick drives, the look aims and the trigger
+        // fires its cannon. Like the titan it has no gun in hand, takes no stim, lies prone, picks up, carries or eats
+        // nothing, so it goes by the titan's gates from here on.
+        let _ = crate::vehicles::check(&mut g);
+        let riding = !options.demo && g.feast.riding(g.me()).is_some();
+        let giant = giant || riding;
         if options.demo || !alive || g.phase == Phase::Rest || table {
             movement = Vec2::ZERO;
             g.prone = false;
@@ -2167,7 +2173,7 @@ pub fn tick(world: &mut World) {
         }
         // Hands full: the guns are away, and the one last in hand comes back when they are free again.
         // (And in the fridge everyone meets in, hall.rs, nobody is armed.)
-        if laden || g.feast.rules.hall {
+        if laden || g.feast.rules.hall || riding {
             g.weapon = Weapon::Laden;
             g.scoped = false;
         } else if g.weapon == Weapon::Laden {
@@ -2262,6 +2268,16 @@ pub fn tick(world: &mut World) {
                 }
             }
         }
+        // E beside a vehicle nobody drives gets on it, and on one gets off (kitchen_sim::vehicles): online the server
+        // hears it as the carry key's press.
+        if !options.demo && alive && !table && !fu && !carrying && pressed(Action::Use) && (riding || crate::vehicles::boardable(&g).is_some()) {
+            if g.network {
+                g.pending_grab = true;
+            } else {
+                let me = g.me();
+                g.feast.board(me);
+            }
+        }
         // E at an electric griddle's dial switches it on or off (griddle.rs: within reach, facing it; anyone, in any phase).
         if !options.demo && alive && !table && !fu && !giant && pressed(Action::Use) {
             crate::griddle::press(world, &mut g);
@@ -2332,6 +2348,8 @@ pub fn tick(world: &mut World) {
             };
             let playing = alive && !options.demo && g.phase != Phase::Rest && !table;
             kung_fu_input(&mut g, if playing { keys } else { FuKeys::default() }, movement, dt);
+        } else if riding {
+            vehicle_input(&mut g, if alive && !table { movement } else { Vec2::ZERO }, trigger && alive, dt);
         } else if giant {
             let keys = TitanKeys {
                 // (A key bound to the swat or the smash works without the pointer captured; a mouse button needs it.)
@@ -2635,6 +2653,22 @@ fn titan_input(g: &mut Game, keys: TitanKeys, movement: Vec2, dt: f32) {
     g.feast.titan_command(me, &command, dt);
     if let Some(body) = g.feast.body(me) {
         g.position = Vec3::new(body.p[0] as f32, body.p[1] as f32, body.p[2] as f32);
+    }
+}
+
+/// Riding a vehicle (kitchen_sim::vehicles): the stick drives it, the look aims, the trigger fires. Online the same
+/// goes up in the commands (`fu_hold` is the trigger, as the titan's moves are), and the server drives.
+fn vehicle_input(g: &mut Game, movement: Vec2, trigger: bool, dt: f32) {
+    let (movement, trigger) = crate::vehicles::check(g).unwrap_or((movement, trigger));
+    (g.fu_hold, g.fu_style) = (if trigger { button::FIRE } else { 0 }, None);
+    if g.network {
+        return;
+    }
+    let me = g.me();
+    let command = kitchen_sim::net::Command::new(g.frame, movement, g.yaw, g.pitch, g.fu_hold, 0, None);
+    g.feast.drive(me, &command, dt);
+    if let Some(p) = g.feast.player(me) {
+        g.position = Vec3::from_array(p.p);
     }
 }
 

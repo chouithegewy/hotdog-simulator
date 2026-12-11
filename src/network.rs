@@ -356,6 +356,13 @@ pub fn receive(world: &mut World) {
                             None
                         }
                         // The smoke the bug spray has left (smoke.rs), which the frames do not carry: whenever it changes.
+                        // The vehicles there are to ride (kitchen_sim::vehicles; vehicles.rs), which the frames do not carry.
+                        "vehicles" => {
+                            if let Some(list) = kitchen_sim::vehicles::heard(&v) {
+                                world.resource_mut::<crate::arena::Game>().feast.vehicles = list;
+                            }
+                            None
+                        }
                         "smoke" => {
                             crate::smoke::hear(&mut world.resource_mut::<crate::arena::Game>().feast, &v);
                             None
