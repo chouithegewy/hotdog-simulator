@@ -509,7 +509,9 @@ const FINGER: f32 = 0.0037;
 /// The way each forearm leaves its hand, in the frame of the weapon's root: back towards the
 /// player and out to the lower corner of the view on its own side.
 const RIGHT_ARM: Vec3 = Vec3::new(0.74, -0.50, 0.45);
-const LEFT_ARM: Vec3 = Vec3::new(-0.45, -0.72, 0.53);
+// (The left one runs back under the gun towards the player, where the gun hides most of it: from the lower left it
+// crossed a third of the view.)
+const LEFT_ARM: Vec3 = Vec3::new(0.30, -0.50, 0.81);
 
 /// What the first finger does while the others hold on.
 #[derive(Clone, Copy)]
@@ -979,10 +981,11 @@ mod tests {
             let fingers: Vec<Vec3> = hand.positions.iter().copied().filter(|p| p.distance(held) < 0.03).collect();
             let (lo, hi) = fingers.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
             assert!(lo.x < held.x && hi.x > held.x && lo.y < held.y - 0.004, "weapon {weapon}: the left hand is not under the barrel");
-            // Well ahead of the right hand, and its forearm comes up from below on the left.
+            // Well ahead of the right hand, and its forearm runs back under the gun towards the player, not out to the
+            // left across the view.
             assert!(held.z < view.translation.z - 0.02);
-            let elbow = hand.positions.iter().copied().min_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
-            assert!(elbow.x < held.x - 0.08 && elbow.y < held.y - 0.1 && elbow.z > held.z + 0.1, "weapon {weapon}: elbow at {elbow}");
+            let elbow = hand.positions.iter().copied().max_by(|a, b| a.z.total_cmp(&b.z)).unwrap();
+            assert!(elbow.x > held.x - 0.02 && elbow.y < held.y - 0.05 && elbow.z > held.z + 0.1, "weapon {weapon}: elbow at {elbow}");
         }
     }
 

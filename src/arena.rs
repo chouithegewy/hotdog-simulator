@@ -265,8 +265,16 @@ const LOCKED: &str = "WEAPONS LOCKED UNTIL THE FIELD DROPS";
 /// stim clap in first person.
 const MELEE_SWING: f32 = 0.48;
 const STIM_CLAP: f32 = 0.55;
-/// Where the gun's grip sits in camera space.
-const GRIP: Vec3 = Vec3::new(0.045, -0.047, -0.105);
+/// Where the gun's grip sits in camera space: low and close, so that the gun fills the lower right of the view and the
+/// fist round its grip is at the bottom edge, the forearm below it (it was held higher and further out, with the hand
+/// and a long forearm in view and a small gun on top of them). And the gun's turn there: its muzzle a little in
+/// towards the crosshair and tipped a little over, as a gun held at the hip is seen.
+const GRIP: Vec3 = Vec3::new(0.047, -0.058, -0.086);
+const GRIP_TURN: (f32, f32) = (0.07, -0.05);
+fn grip_turn(aim: f32) -> Quat {
+    // (Aimed down its sights the rifle is held straight: `rifle_hold`.)
+    Quat::from_rotation_y(GRIP_TURN.0 * (1. - aim)) * Quat::from_rotation_z(GRIP_TURN.1 * (1. - aim))
+}
 
 /// Gun kick for a recoil level in 0..1: offset and rotation of the weapon in the hands, the
 /// camera's pitch, and the camera's shake (a turn about its up and its forward axes, radians).
@@ -2405,7 +2413,7 @@ pub fn tick(world: &mut World) {
                 // The syrup rifle aimed is held up to the eye, its sight line along the view (`rifle_hold`).
                 let hold = if weapon == Weapon::Rifle { rifle_hold(aim) } else { GRIP };
                 tr.translation = hold + kick_at + dip + blow_at + Vec3::new(-0.012, -0.034, 0.022) * lower;
-                tr.rotation = Quat::from_rotation_x(-0.62 * lower) * Quat::from_rotation_y(0.25 * lower) * blow_turn * kick_turn;
+                tr.rotation = grip_turn(if weapon == Weapon::Rifle { aim.clamp(0., 1.) } else { 0. }) * Quat::from_rotation_x(-0.62 * lower) * Quat::from_rotation_y(0.25 * lower) * blow_turn * kick_turn;
             }
         }
         // Stim in first person: the left forearm comes up across the view and the right hand claps
@@ -3020,7 +3028,7 @@ fn build_viewmodels(
         let root = world
             .spawn((
                 Name::new(format!("{} first person model", weapon.name())),
-                Transform::from_xyz(0.045, -0.047, -0.105),
+                Transform::from_translation(GRIP),
                 Visibility::Hidden,
             ))
             .id();
