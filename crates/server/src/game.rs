@@ -645,6 +645,13 @@ impl Game {
         if f.kungfu.is_some() {
             return f.kungfu_command(id, c, dt);
         }
+        // On a vehicle (kitchen_sim::vehicles) the whole command drives it; on foot the use key gets on one in reach.
+        if f.riding(id).is_some() {
+            return f.drive(id, c, dt);
+        }
+        if c.has(button::GRAB) && f.board(id) {
+            return;
+        }
         let (prone, crouch) = (c.has(button::PRONE), c.has(button::CROUCH) && !c.has(button::PRONE));
         f.set_prone(id, prone);
         f.set_crouch(id, crouch);

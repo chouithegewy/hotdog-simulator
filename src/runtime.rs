@@ -154,7 +154,7 @@ impl Options {
     /// What a join asks the server for, when the address asks for the sandbox: its words as an object (the server
     /// reads it with the same rules; `mode` and `map` choose the map). None otherwise.
     pub fn sandbox(&self) -> Option<serde_json::Value> {
-        const KEYS: [&str; 14] = ["sandbox", "weapons", "weapon", "ammo", "god", "bots", "botmode", "zombies", "field", "stim", "respawn", "mode", "map", "skill"];
+        const KEYS: [&str; 16] = ["sandbox", "vehicles", "hotdogs", "weapons", "weapon", "ammo", "god", "bots", "botmode", "zombies", "field", "stim", "respawn", "mode", "map", "skill"];
         if !self.rules().sandbox {
             return None;
         }

@@ -193,17 +193,19 @@ pub struct Room {
     ammo_sent: Option<String>,
     /// The smoke (kitchen_sim::feast `Smoke`) as every game socket was last told it; None before the first.
     smoke_sent: Option<String>,
+    /// The vehicles (kitchen_sim::vehicles) as every game socket was last told them.
+    vehicles_sent: Option<String>,
     /// Every match recorded, from a spectator's view (replay.rs): off unless the server gives it a folder.
     pub replays: crate::replay::Replays,
 }
 impl Room {
     fn new(id: u32, name: String, hall: bool, lobby: Lobby, game: u64) -> Room {
-        Room { id, name, hall, lobby, game, cards_sent: None, griddles_sent: None, kungfu_sent: None, titan_sent: None, ammo_sent: None, smoke_sent: None, replays: crate::replay::Replays::off() }
+        Room { id, name, hall, lobby, game, cards_sent: None, griddles_sent: None, kungfu_sent: None, titan_sent: None, ammo_sent: None, smoke_sent: None, vehicles_sent: None, replays: crate::replay::Replays::off() }
     }
     /// A new game has been built here: it is game number `game`, and nothing has been said of it yet.
     fn renew(&mut self, game: u64) {
         self.game = game;
-        (self.cards_sent, self.griddles_sent, self.kungfu_sent, self.titan_sent, self.ammo_sent, self.smoke_sent) = (None, None, None, None, None, None);
+        (self.cards_sent, self.griddles_sent, self.kungfu_sent, self.titan_sent, self.ammo_sent, self.smoke_sent, self.vehicles_sent) = (None, None, None, None, None, None, None);
     }
     /// Whether the tuning may be changed from a game socket: in the sandbox, on a --dev server.
     fn tunable(&self) -> bool {
@@ -245,6 +247,9 @@ impl Room {
         }
         if !feast.smokes.is_empty() {
             out.push(smoke_text(&feast.smokes));
+        }
+        if !feast.vehicles.is_empty() {
+            out.push(kitchen_sim::vehicles::told(&feast.vehicles));
         }
         out
     }
@@ -333,6 +338,19 @@ impl Room {
         let told = smoke_text(&self.lobby.game.feast.smokes);
         if self.smoke_sent.as_ref().is_none_or(|sent| *sent != told) && !(self.smoke_sent.is_none() && self.lobby.game.feast.smokes.is_empty()) {
             self.smoke_sent = Some(told.clone());
+            self.everyone(peers, tick, &told);
+        }
+    }
+    /// Every frame step: the vehicles there are to ride (kitchen_sim::vehicles), which a frame does not carry, to every
+    /// game socket when any of them has moved or changed hands since they were last sent.
+    fn tell_vehicles(&mut self, peers: &BTreeMap<u64, Peer>, tick: u32) {
+        let list = &self.lobby.game.feast.vehicles;
+        if list.is_empty() && self.vehicles_sent.is_none() {
+            return;
+        }
+        let told = kitchen_sim::vehicles::told(list);
+        if self.vehicles_sent.as_ref() != Some(&told) {
+            self.vehicles_sent = Some(told.clone());
             self.everyone(peers, tick, &told);
         }
     }
@@ -876,6 +894,7 @@ impl Hub {
             room.tell_titan(peers, tick, hz);
             room.tell_ammo(peers, tick);
             room.tell_smoke(peers, tick);
+            room.tell_vehicles(peers, tick);
             parts[2] += before.elapsed();
         }
         for (total, part) in self.stats.parts.iter_mut().zip(parts) {

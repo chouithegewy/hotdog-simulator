@@ -22,6 +22,7 @@ pub mod replay;
 pub mod rules;
 pub mod spawns;
 pub mod titan;
+pub mod vehicles;
 pub mod tune;
 #[cfg(test)]
 mod stress_tests;

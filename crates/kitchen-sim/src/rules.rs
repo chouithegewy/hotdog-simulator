@@ -224,6 +224,9 @@ pub struct Rules {
     /// The fridge everyone online meets in (`hall`, the server's: `Rules::hall`): the sandbox's Free For All with no
     /// bots and nobody hurt, as many places as `hotdogs` says. It only changes what the game calls itself.
     pub hall: bool,
+    /// A tank, a 4x4 and an airplane are parked on the map to ride and drive (`vehicles`, in Free For All and the
+    /// sandbox: vehicles.rs).
+    pub vehicles: bool,
     /// The sandbox's loadout for a person's hotdog (empty: the usual guns).
     pub weapons: Vec<usize>,
     pub ammo: bool,
@@ -264,6 +267,8 @@ impl Rules {
             rules.pick = get("titan").and_then(crate::titan::Pick::named).unwrap_or_default();
             rules.smalls = get("smalls").and_then(|n| n.parse::<usize>().ok()).map(|n| n.clamp(crate::titan::SMALLS_MIN, crate::titan::SMALLS_MAX));
         }
+        // Vehicles to ride (vehicles.rs): in Free For All and the sandbox.
+        rules.vehicles = (rules.ffa || rules.sandbox) && get("vehicles").is_some_and(yes);
         if rules.ffa {
             rules.hotdogs = get("hotdogs").and_then(|n| n.parse::<usize>().ok()).map(|n| n.clamp(2, HOTDOGS_MOST));
         }
@@ -330,6 +335,9 @@ impl Rules {
         }
         if let Some(n) = self.hotdogs.filter(|_| self.ffa) {
             out.push(format!("hotdogs={n}"));
+        }
+        if self.vehicles {
+            out.push("vehicles".to_string());
         }
         if !self.sandbox {
             if endless {

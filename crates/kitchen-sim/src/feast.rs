@@ -869,6 +869,8 @@ pub struct Feast {
     pub bodies: actor::World,
     /// Where each body was last reported, so a position written into a player or a zombie from outside shows.
     pub(crate) echo: Echo,
+    /// The vehicles there are to ride (vehicles.rs), while the rules have them.
+    pub vehicles: Vec<crate::vehicles::Vehicle>,
     /// The map's loose objects (the bowl, crates, pillows...), as rigid bodies: see props.rs. They fall under
     /// the bodies' gravity, are shoved by hotdogs and zombies, stop rounds (or, a light one, slow them: see
     /// LIGHT_SPEED) and are nudged by them, are thrown
@@ -1004,6 +1006,7 @@ impl Feast {
             posts,
             bodies,
             echo: Echo::default(),
+            vehicles: vec![],
             props,
             knocks: vec![],
             next_knock: 1,
@@ -3188,6 +3191,7 @@ impl Feast {
                 self.players[i].aimed = false;
             }
         }
+        self.vehicles_tick(dt);
         self.volleys(dt);
         self.embody();
         self.flight(dt);
