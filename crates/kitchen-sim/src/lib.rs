@@ -17,11 +17,14 @@ pub mod net;
 pub mod props;
 pub mod recoil;
 pub mod pov;
+mod prof;
 pub mod replay;
 pub mod rules;
 pub mod spawns;
 pub mod titan;
 pub mod tune;
+#[cfg(test)]
+mod stress_tests;
 use glam::{Vec2, Vec3};
 use std::{cmp::Ordering, collections::BinaryHeap};
 

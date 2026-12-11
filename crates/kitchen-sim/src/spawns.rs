@@ -250,6 +250,7 @@ impl Feast {
         })
     }
     /// Whether no rival (its feet and its eye) is within CLOSE of the spot or can see a hotdog's eye standing there.
+    #[cfg(test)]
     fn unseen(&self, at: Vec3, rivals: &[(Vec3, Vec3)]) -> bool {
         let eye = at + Vec3::Y * EYE;
         rivals.iter().all(|&(feet, from)| {
@@ -277,8 +278,79 @@ impl Feast {
         self.openings = chosen;
         self.embody();
     }
-    /// Where a hotdog comes back in Free For All (see the module's documentation).
+    /// Where a hotdog comes back in Free For All (see the module's documentation). The rivals are kept in a grid
+    /// ([`Rivals`]) so that a spot is held against those near it first and never against one too far to matter: the
+    /// answer is `haven_plain`'s, at a cost that does not grow with the map times the hotdogs. Only the first
+    /// [`CANDIDATES`] spots by score are looked at for a safe one (every spot of a map smaller than that).
     pub(crate) fn haven(&mut self, id: u32) -> (Vec3, f32) {
+        let _t = crate::prof::span("haven");
+        self.survey();
+        let Some(me) = self.player(id) else {
+            return self.level.start(0);
+        };
+        let (died, deaths, last) = (Vec2::new(me.p[0], me.p[2]), me.deaths, self.came_back.get(&id).copied());
+        let rivals = Rivals::new(self.players.iter().filter(|p| p.alive && p.id != id).map(|p| (Vec3::from_array(p.p), muzzle(p))).collect());
+        let mut dice = Dice::new(&[self.card_seed, self.round as u64, RESPAWN, id as u64, deaths as u64]);
+        let mut order: Vec<(f32, u64, usize)> = self
+            .spots
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let (mut score, flat) = (rivals.within_room(*s), Vec2::new(s.x, s.z));
+                if flat.distance(died) < NEAR {
+                    score -= DIED;
+                }
+                if last.is_some_and(|last| flat.distance(last) < NEAR) {
+                    score -= AGAIN;
+                }
+                (score, dice.roll(), i)
+            })
+            .collect();
+        order.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        let mut best = Vec::with_capacity(CHOICE);
+        for &(_, _, i) in order.iter().take(CANDIDATES) {
+            let spot = self.spots[i];
+            if self.hidden(spot, &rivals) && self.free(spot) {
+                best.push(spot);
+                if best.len() == CHOICE {
+                    break;
+                }
+            }
+        }
+        if !best.is_empty() {
+            let at = best[dice.below(best.len())];
+            return (at, facing(&self.level, at));
+        }
+        // Nowhere safe: by the rule from before there were spots, the spot furthest from the living (a free one if
+        // there is one; and the map's starts, on a map with no spot at all). (Of spots as far, the last.)
+        let mut far: Vec<(f32, usize)> = self.spots.iter().enumerate().map(|(i, s)| (rivals.nearest(*s), i)).collect();
+        far.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
+        if let Some(&(_, i)) = far.iter().find(|(_, i)| self.free(self.spots[*i])).or(far.first()) {
+            let at = self.spots[i];
+            return (at, facing(&self.level, at));
+        }
+        let n = self.level.map.starts.len().max(1);
+        (0..n).map(|i| self.level.start(i)).max_by(|a, b| rivals.nearest(a.0).total_cmp(&rivals.nearest(b.0))).unwrap_or_else(|| self.level.start(0))
+    }
+    /// `unseen`, with the rivals from a grid: those nearest the spot first (the likeliest to see it), and none of
+    /// those further off than a line of sight reaches (map.rs RANGE: cover is never further than that, so such a
+    /// rival never sees the spot).
+    fn hidden(&self, at: Vec3, rivals: &Rivals) -> bool {
+        let eye = at + Vec3::Y * EYE;
+        let sight = crate::map::RANGE as f32 + 0.02;
+        rivals.every(at, sight, |feet, from| {
+            let flat = across(feet, at);
+            if flat > sight {
+                return true;
+            }
+            let d = eye - from;
+            let far = d.length();
+            flat >= CLOSE && far > 1e-4 && self.cover(from, d / far) + 0.02 < far
+        })
+    }
+    /// `haven` as it was first written, every spot against every rival: what `haven` must answer (the tests hold it to it).
+    #[cfg(test)]
+    pub(crate) fn haven_plain(&mut self, id: u32) -> (Vec3, f32) {
         self.survey();
         let Some(me) = self.player(id) else {
             return self.level.start(0);
@@ -327,6 +399,100 @@ impl Feast {
         (0..n).map(|i| self.level.start(i)).max_by(|a, b| nearest(a.0).total_cmp(&nearest(b.0))).unwrap_or_else(|| self.level.start(0))
     }
 }
+/// The most spots, best score first, that a hotdog coming back is tried at before the search gives up on a safe one
+/// and takes the spot furthest from the living: more than any map of the game's has but the largest, so that a
+/// crowded map many times their size answers in bounded time.
+pub const CANDIDATES: usize = 512;
+
+/// The living rivals of a hotdog coming back (feet and muzzle), in a grid over the counter by their feet, a cell
+/// [`ROOM`] wide: which are near a spot is a matter of the cells round it, not of everyone on the map.
+struct Rivals {
+    all: Vec<(Vec3, Vec3)>,
+    x0: f32,
+    z0: f32,
+    cols: i32,
+    rows: i32,
+    cells: Vec<Vec<u32>>,
+}
+impl Rivals {
+    fn new(all: Vec<(Vec3, Vec3)>) -> Rivals {
+        let (mut x0, mut z0, mut x1, mut z1) = (0f32, 0f32, 0f32, 0f32);
+        for (i, (feet, _)) in all.iter().enumerate() {
+            if i == 0 {
+                (x0, z0, x1, z1) = (feet.x, feet.z, feet.x, feet.z);
+            }
+            (x0, z0, x1, z1) = (x0.min(feet.x), z0.min(feet.z), x1.max(feet.x), z1.max(feet.z));
+        }
+        let (cols, rows) = (((x1 - x0) / ROOM) as i32 + 1, ((z1 - z0) / ROOM) as i32 + 1);
+        let mut rivals = Rivals { all, x0, z0, cols, rows, cells: vec![vec![]; (cols * rows) as usize] };
+        for i in 0..rivals.all.len() {
+            let (c, r) = rivals.cell(rivals.all[i].0);
+            rivals.cells[(r.clamp(0, rows - 1) * cols + c.clamp(0, cols - 1)) as usize].push(i as u32);
+        }
+        rivals
+    }
+    fn cell(&self, at: Vec3) -> (i32, i32) {
+        (((at.x - self.x0) / ROOM).floor() as i32, ((at.z - self.z0) / ROOM).floor() as i32)
+    }
+    /// The rivals of the cells exactly `ring` cells from `c` (the square ring round it), each to `each`, until one
+    /// answers false: whether none did. Every rival in a ring further out than `ring` is more than `ring - 1` cells'
+    /// width from anything in `c`.
+    fn ring(&self, c: (i32, i32), ring: i32, each: &mut impl FnMut(Vec3, Vec3) -> bool) -> bool {
+        for row in (c.1 - ring).max(0)..=(c.1 + ring).min(self.rows - 1) {
+            let edge = (row - c.1).abs() == ring;
+            let mut col = (c.0 - ring).max(0);
+            while col <= (c.0 + ring).min(self.cols - 1) {
+                if edge || (col - c.0).abs() == ring {
+                    for &i in &self.cells[(row * self.cols + col) as usize] {
+                        let (feet, from) = self.all[i as usize];
+                        if !each(feet, from) {
+                            return false;
+                        }
+                    }
+                }
+                // (Inside the ring's sides only its two end cells belong to it.)
+                col = if edge || col >= c.0 + ring { col + 1 } else { (c.0 + ring).max(col + 1) };
+            }
+        }
+        true
+    }
+    /// How many rings from `c` hold every cell of the grid.
+    fn rings(&self, c: (i32, i32)) -> i32 {
+        c.0.abs().max((self.cols - 1 - c.0).abs()).max(c.1.abs()).max((self.rows - 1 - c.1).abs())
+    }
+    /// Whether `each` holds of every rival whose feet are within `reach` of `at` (and of whichever others share
+    /// their cells), the nearest cells first.
+    fn every(&self, at: Vec3, reach: f32, mut each: impl FnMut(Vec3, Vec3) -> bool) -> bool {
+        let c = self.cell(at);
+        let most = self.rings(c).min((reach / ROOM).ceil() as i32 + 1);
+        (0..=most).all(|ring| self.ring(c, ring, &mut each))
+    }
+    /// How far the nearest rival's feet are from `at`, across the counter (infinity with no rival).
+    fn nearest(&self, at: Vec3) -> f32 {
+        let (c, mut best) = (self.cell(at), f32::INFINITY);
+        for ring in 0..=self.rings(c) {
+            self.ring(c, ring, &mut |feet, _| {
+                best = best.min(across(feet, at));
+                true
+            });
+            // Whatever lies further out is more than `ring` cells' width away.
+            if best <= ring as f32 * ROOM {
+                break;
+            }
+        }
+        best
+    }
+    /// `nearest`, but no more than [`ROOM`]: the spot's score.
+    fn within_room(&self, at: Vec3) -> f32 {
+        let mut best = ROOM;
+        self.every(at, ROOM, |feet, _| {
+            best = best.min(across(feet, at));
+            true
+        });
+        best
+    }
+}
+
 /// A hotdog put at a spot, facing its way, keeping to it.
 fn stand(p: &mut Player, spot: &Spot) {
     (p.p, p.yaw, p.camp) = (spot.p.to_array(), spot.yaw, [spot.p.x, spot.p.z]);
@@ -340,6 +506,28 @@ mod tests {
 
     fn read(path: &str) -> String {
         std::fs::read_to_string(format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+    /// The grid of rivals changes what the search costs, never what it answers: with five hotdogs and with a crowd
+    /// (where nowhere is safe and the furthest spot is taken), on the bundled map and on the largest, at many moments
+    /// of a round, for every hotdog, `haven` is `haven_plain`.
+    #[test]
+    fn the_respawn_search_with_its_grid_answers_as_the_plain_one() {
+        for (map, hotdogs, looks) in [("counter-siege", 5, 40), ("counter-siege", 48, 40), ("toaster-alley", 24, 30), ("the-whole-kitchen", 5, 12)] {
+            let mut s = Feast::with_map(Map::parse(&read(&format!("assets/maps/{map}.json"))).unwrap(), true);
+            s.set_rules(Rules::parse(&format!("mode=ffa hotdogs={hotdogs}")));
+            s.survey();
+            if hotdogs > 5 {
+                assert!(s.spots.len() <= CANDIDATES, "{map}: {} spots", s.spots.len());
+            }
+            let ids: Vec<u32> = s.players.iter().map(|p| p.id).collect();
+            for look in 0..looks {
+                s.tick(0.7);
+                for &id in &ids {
+                    let (a, b) = (s.haven(id), s.haven_plain(id));
+                    assert_eq!(a, b, "{map} with {hotdogs}, look {look}, hotdog {id}");
+                }
+            }
+        }
     }
     /// A round of Free For All on `map`, its dice thrown from `seed`.
     fn ffa(map: Map, seed: u64) -> Feast {

@@ -217,6 +217,9 @@ pub struct Rules {
     pub titan: bool,
     pub pick: crate::titan::Pick,
     pub smalls: Option<usize>,
+    /// Free For All: how many hotdogs there are (`hotdogs=`, 2 to HOTDOGS_MOST; None for the usual five). Bots fill the
+    /// places nobody plays.
+    pub hotdogs: Option<usize>,
     pub sandbox: bool,
     /// The sandbox's loadout for a person's hotdog (empty: the usual guns).
     pub weapons: Vec<usize>,
@@ -235,6 +238,9 @@ pub struct Rules {
 fn yes(value: &str) -> bool {
     !matches!(value, "0" | "off" | "no" | "false" | "none")
 }
+/// The most hotdogs a Free For All may be asked for (`hotdogs=`).
+pub const HOTDOGS_MOST: usize = 256;
+
 impl Rules {
     /// The rules a list of keys and values asks for (an address's query, a join's `sandbox`): see the module's
     /// documentation. Unknown keys and values are passed over; without `sandbox` only `mode=` (and `ammo=inf` with
@@ -254,6 +260,9 @@ impl Rules {
         if rules.titan {
             rules.pick = get("titan").and_then(crate::titan::Pick::named).unwrap_or_default();
             rules.smalls = get("smalls").and_then(|n| n.parse::<usize>().ok()).map(|n| n.clamp(crate::titan::SMALLS_MIN, crate::titan::SMALLS_MAX));
+        }
+        if rules.ffa {
+            rules.hotdogs = get("hotdogs").and_then(|n| n.parse::<usize>().ok()).map(|n| n.clamp(2, HOTDOGS_MOST));
         }
         if !rules.sandbox {
             return rules;
@@ -311,6 +320,9 @@ impl Rules {
             if let Some(n) = self.smalls {
                 out.push(format!("smalls={n}"));
             }
+        }
+        if let Some(n) = self.hotdogs.filter(|_| self.ffa) {
+            out.push(format!("hotdogs={n}"));
         }
         if !self.sandbox {
             if endless {
@@ -472,7 +484,14 @@ impl Feast {
         self.openings.clear();
         if self.rules.ffa {
             self.unfort();
+            // As many hotdogs as the rules ask for (`hotdogs=`), the usual five otherwise.
+            let n = self.rules.hotdogs.unwrap_or(NAMES.len());
+            if self.players.len() != n {
+                self.size_roster(n);
+            }
             self.open();
+        } else if self.fort.is_none() && self.players.len() > NAMES.len() {
+            self.size_roster(NAMES.len());
         }
         if self.fort.is_some() {
             // The sandbox on a Forts map: no build phase; the forcefield is down unless asked for, and the guns are out.

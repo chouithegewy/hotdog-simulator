@@ -1136,6 +1136,7 @@ impl Level {
     /// sink it has gone down into. (The counter top itself is not cover: whatever fires decides where a shot meets
     /// it, as `feast` does with `sunk`.)
     pub fn cover(&self, o: [f64; 3], d: [f64; 3]) -> f64 {
+        let _t = crate::prof::span("cover");
         let mut near = RANGE;
         for s in &self.solids {
             let t = ray_box(o, d, [s[0], FLOOR, s[1]], [s[2], s[4], s[3]]);
@@ -1179,6 +1180,7 @@ impl Level {
     }
     /// Shortest clear route between two [x, z] points as waypoints ending at the goal; empty when there is none.
     pub fn path(&mut self, start: [f64; 2], goal: [f64; 2]) -> Vec<[f64; 2]> {
+        let _t = crate::prof::span("path");
         if !self.clear(start[0], start[1]) || !self.clear(goal[0], goal[1]) {
             return vec![];
         }

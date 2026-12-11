@@ -632,6 +632,22 @@ A "SANDBOX" badge shows in the corner. **`/dev.html`** on the server composes th
 
 **Tuning.** In the sandbox, F2, the backquote key or the badge's Tune button slides out a panel (`tune.js`; it frees the mouse, and works by touch) with every number a gun goes by (shot speed, gravity, round size, range, time between shots, burst, damage to hotdogs and to zombies, splash, recoil, reload time, the mayonnaise's flow) and the stim's and the walk's, each with its default, live while playing: single player changes its own round, online the server takes changes in a sandbox on a `--dev` server and tells every player (`{type:'tune',text}` in, `{type:'tuning',text,editable}` out; protocol 12 is unchanged, and older peers ignore the new messages and fields). The bots read the same numbers. "Copy settings" copies what differs from the defaults as `mustard.speed=1.1 sniper.speed=9`, which `hotdog-server --tune "mustard.speed=1.1,sniper.speed=9"` takes as the tuning every game on that server starts with (`crates/kitchen-sim/src/tune.rs` lists the keys).
 
+### Many hotdogs
+
+A trial of Free For All with far more than five hotdogs, on far larger maps. `hotdogs=N` among the rules (2 to 256: `?play&mode=ffa&hotdogs=64`, `--rules "mode=ffa hotdogs=64"`) sets how many there are, bots in every place nobody plays; the lobby does not offer it and the server still seats five people. `node tools/big-maps.mjs assets/maps/counter-siege.json OUT_DIR 2x4 3x8 4x11` lays a map out again and again as one large counter (within the map format's limits: 16 starts, 256 pickups).
+
+`STRESS_MAPS=OUT_DIR cargo test --release --manifest-path crates/kitchen-sim/Cargo.toml -- --ignored many_hotdogs --nocapture` plays 30 seconds of an all-bot round for each case at the server's 60 steps a second and prints what a step costs, and what a frame would cost to make and to send to a client that acknowledges every frame (`crates/kitchen-sim/src/stress_tests.rs`; `STRESS_SPANS=1` adds where the time went). On a Ryzen 9 5950X, one thread:
+
+| Map | Hotdogs | Step, mean | Step, worst | A client is sent | One core, with a frame encoded for every hotdog |
+| --- | --- | --- | --- | --- | --- |
+| Counter Siege (5 m²) | 5 | 0.01 ms | 0.1 ms | 1.7 KB/s | under 1% |
+| Counter Siege (5 m²) | 64 | 0.06 ms | 0.2 ms | 10.9 KB/s | 2% |
+| 2x4 (39 m²) | 64 | 0.19 ms | 1.0 ms | 17.9 KB/s | 3% |
+| 3x8 (118 m²) | 128 | 0.63 ms | 4.2 ms | 32.2 KB/s | 11% |
+| 4x11 (215 m²) | 256 | 1.76 ms | 8.0 ms | 54.6 KB/s | 34% |
+
+Those are bots only: no sockets, no people's commands, and every client sent every hotdog. What a hotdog coming back costs was the limit before this trial: its search for a safe spot held every spot of the map against every rival (65 ms a respawn with 128 hotdogs on the largest map, steps of 250 ms); it now keeps the rivals in a grid, looks at those near a spot first and never at one beyond a line of sight's reach, and gives up on a safe spot after the 512 best (`spawns.rs` `haven`; a test holds its answers to the first version's). In a browser (WebGL 2, 1280×720, an Arc B580, single player, which runs the round itself) 64 hotdogs hold 60 frames a second at High, and 256 hold it at Lowest and Blocks but manage about 20 at High.
+
 ## Fully Loaded
 
 **Fully Loaded** is the fourth mode: a press-your-luck card game that the hotdogs play standing round a little card table on top of Counter Siege's microwave (`crates/kitchen-sim/src/cards.rs` holds its rules; `src/cards.rs` draws the table). There are no cats, no guns, no hunger and no HP: the hotdogs take turns to flip topping cards onto their hotdog, and a topping they already have ruins the hand. The lobby's leader picks it from the mode list beside Siege, Forts and Free For All; it is played on Counter Siege only, so its map list is that one map (a map chosen on its own while it is chosen, from a link or the address, is played in its own mode; asking for Fully Loaded with another map is refused). When the fridge opens everyone goes straight to the table, and bots take the seats nobody has. Somebody who leaves during a game is replaced by a bot that keeps their score, and somebody who arrives waits in the fridge for the next game. The winner is shown for eight seconds, then everyone is back in the fridge. Chat and voice work at the table as they do in a round.

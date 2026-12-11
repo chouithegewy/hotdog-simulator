@@ -1394,7 +1394,7 @@ impl Feast {
         self.alert = crate::feast::SIEGE_ALERT.into();
     }
     /// The roster made `n` hotdogs long: the last let go, or more added (bots, at the map's starts, with the loadout).
-    fn size_roster(&mut self, n: usize) {
+    pub(crate) fn size_roster(&mut self, n: usize) {
         while self.players.len() > n {
             let p = self.players.pop().unwrap();
             if let Ok(prop) = usize::try_from(p.carry) {

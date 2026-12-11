@@ -1096,6 +1096,7 @@ impl Feast {
     /// dead and the forming have none, so a puddle neither blocks nor is pushed. A position written straight
     /// into a player or a zombie (a start, a spawn, a test) puts its body there.
     pub(crate) fn embody(&mut self) {
+        let _t = crate::prof::span("embody");
         let Feast { players, enemies, bodies, echo, .. } = self;
         let mut keep = |id: u32, p: [f32; 3], cat: bool| {
             if bodies.get(id).is_some() && echo.get(&id) == Some(&p) {
@@ -1653,8 +1654,9 @@ impl Feast {
             }
         } else {
             // (Free For All: at the spot the round's opening gave it, spawns.rs.)
-            let slot = (id as usize).saturating_sub(1) % NAMES.len();
-            let (at, yaw) = match self.openings.get(slot).filter(|_| self.rules.ffa) {
+            let place = (id as usize).saturating_sub(1);
+            let slot = place % NAMES.len();
+            let (at, yaw) = match self.openings.get(place).filter(|_| self.rules.ffa) {
                 Some(spot) => (spot.p, spot.yaw),
                 None => self.level.start(slot),
             };
@@ -1702,6 +1704,7 @@ impl Feast {
     /// Takes a step of one hotdog's body alone (`actor::World::step_only`): what the step after a walk does for it
     /// (its fall, its jump, a throw, the props), now, without the rest of the round moving.
     pub fn step_body(&mut self, id: u32, dt: f32) {
+        let _t = crate::prof::span("step_body");
         if self.cards.is_some() {
             return;
         }
@@ -2014,6 +2017,7 @@ impl Feast {
     /// person's look that step, a bot's way it faces), climbing CLIMB more than the last (AIMED of that while it aims).
     /// So a burst at a hotdog walking across is swept with it, or it walks off the body.
     fn volleys(&mut self, dt: f32) {
+        let _t = crate::prof::span("volleys");
         for i in 0..self.players.len() {
             if self.players[i].volley == 0 {
                 continue;
