@@ -438,6 +438,8 @@ pub fn send(world: &mut World) {
             let reloads: std::collections::HashMap<u32, f32> = g.roster.iter().map(|p| (p.id, crate::reload::progress(g, p.id))).collect();
             (g.roster.clone(), matches!(g.phase_name(), "RoundOver" | "Rest"), crate::cards::at_table(g), reloads, g.kung_fu(), crate::titan::titan_id(g))
         };
+        // (In the fridge everyone meets in nobody is armed: no gun in any hand.)
+        let hall = world.resource::<crate::arena::Game>().feast.rules.hall;
         for p in &roster {
             let Some(&(entity, _)) = net.remotes.get(&p.id) else {
                 continue;
@@ -454,7 +456,7 @@ pub fn send(world: &mut World) {
                 prone: p.prone,
                 crouch: p.crouch,
                 stim: p.stim,
-                weapon: p.weapon,
+                weapon: if hall { 0 } else { p.weapon },
                 carry: p.carry >= 0,
                 pitch: p.pitch,
                 swings: p.swings,

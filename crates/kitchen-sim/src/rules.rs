@@ -430,7 +430,7 @@ impl Rules {
             };
         }
         if self.hall {
-            return "THE FRIDGE. START A GAME OR JOIN ONE. NOBODY GETS HURT IN HERE.".into();
+            return "THE FRIDGE. START A GAME OR JOIN ONE. NOBODY IS ARMED IN HERE.".into();
         }
         match (self.sandbox, self.ffa) {
             (true, true) => "SANDBOX: FREE FOR ALL. NO CLOCK, NO END.".into(),
@@ -985,6 +985,14 @@ mod tests {
         assert_eq!(Rules::parse(&rules.text()), rules);
         assert!(!rules.ends() && rules.unlimited() && rules.banner().starts_with("THE FRIDGE"));
         assert!(!Rules::parse("hall mode=ffa").hall, "only the sandbox has a hall");
+        // Nobody is armed there: no shot, no strike, nothing picked up; walking about is all.
+        let mut f = siege(&Rules::hall(24).text());
+        people(&mut f);
+        let at = f.player(1).unwrap().p;
+        f.pickups.push(crate::feast::Pickup { id: 900, p: at, weapon: 2, ammo: 5, ready: 0., respawn: 1. });
+        let item = f.pickups.len() - 1;
+        assert!(f.rules.hall && !f.fire(1, glam::Vec3::Z, 1) && !f.melee(1, glam::Vec3::Z) && !f.pickup(1, item));
+        assert!(f.shots.is_empty() && f.projectiles.is_empty());
         // One person and no bots: the rest of the places are empty, and nothing hurts whoever is there.
         let mut s = siege(&rules.text());
         assert_eq!(s.players.len(), 24);

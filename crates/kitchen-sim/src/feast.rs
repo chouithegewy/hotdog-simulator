@@ -1762,7 +1762,7 @@ impl Feast {
     /// walking over pads by id, then the bots by id), gets nothing. False when it is not there, out of reach, or (a box
     /// of ammunition, or a gun the hotdog holds) of no use to the hotdog: its reserves are full.
     pub fn pickup(&mut self, id: u32, item: usize) -> bool {
-        let Some(p) = self.player(id).filter(|_| self.cards.is_none() && self.kungfu.is_none() && !self.is_titan(id)) else {
+        let Some(p) = self.player(id).filter(|_| !self.rules.hall && self.cards.is_none() && self.kungfu.is_none() && !self.is_titan(id)) else {
             return false;
         };
         let Some(item) = self.pickups.get(item) else {
@@ -1993,7 +1993,8 @@ impl Feast {
         if self.player(id).is_some_and(|p| p.carry >= 0) {
             return self.player(id).is_some_and(|p| p.alive && p.cooldown <= 0.) && self.toss(id, direction);
         }
-        if self.laden(id) || self.stage == Stage::Build || weapon == 0 {
+        // (In the fridge, `Rules::hall`, nobody is armed: there is walking about, and loose things to throw.)
+        if self.laden(id) || self.stage == Stage::Build || weapon == 0 || self.rules.hall {
             return false;
         }
         let Some(p) = self.player(id) else {
@@ -2115,7 +2116,7 @@ impl Feast {
     /// by the same rule, and the bite heals.
     pub fn melee(&mut self, id: u32, direction: Vec3) -> bool {
         // With the hands full, behind the forcefield (Forts) or at a card table, there is no strike.
-        if self.stage == Stage::RoundOver || self.stage == Stage::Build || self.laden(id) || self.cards.is_some() || self.kungfu.is_some() || self.is_titan(id) {
+        if self.stage == Stage::RoundOver || self.stage == Stage::Build || self.laden(id) || self.rules.hall || self.cards.is_some() || self.kungfu.is_some() || self.is_titan(id) {
             return false;
         }
         let famine = self.famine();

@@ -2158,7 +2158,8 @@ pub fn tick(world: &mut World) {
             g.gun = g.weapon;
         }
         // Hands full: the guns are away, and the one last in hand comes back when they are free again.
-        if laden {
+        // (And in the fridge everyone meets in, hall.rs, nobody is armed.)
+        if laden || g.feast.rules.hall {
             g.weapon = Weapon::Laden;
             g.scoped = false;
         } else if g.weapon == Weapon::Laden {
@@ -3281,7 +3282,7 @@ fn update_players(world: &mut World, g: &mut Game, time: f32) {
             prone: player.prone,
             crouch: player.crouch,
             stim: player.stim,
-            weapon: player.weapon,
+            weapon: if g.feast.rules.hall { 0 } else { player.weapon },
             carry: player.carry >= 0,
             pitch: player.pitch,
             swings: player.swings,

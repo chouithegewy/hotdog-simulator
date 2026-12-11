@@ -4,7 +4,7 @@
 // starts or joins a game (the server's hall: crates/server/src/hub.rs). It is a map like any other, played by `Rules::hall`, and is
 // kept out of assets/maps so that no lobby's leader is offered it. White walls all round and a shelf's underside overhead; the floor is
 // the bottom shelf, and the back half of it is a glass shelf one step up, reached by a wedge of cheese and a stick of butter. Cartons,
-// jars and bottles stand about, and a few tins and a plate lie loose to be knocked around.
+// jars and bottles stand about, and a few tins and a plate lie loose to be knocked around. Nothing to pick up: nobody is armed here.
 // It is laid out here and checked with the game's own map library (map.mjs: `analyze` must find nothing wrong) before anything is written.
 //
 //   node tools/the-fridge.mjs            checks it and says what it holds
@@ -60,9 +60,7 @@ export function layout(){
   for(const p of [[-.62,2.44],[-.42,2.44],[-.2,2.44],[0,2.46],[.2,2.44],[.48,2.44],[.78,2.72],[.78,2.44],[-.82,2.44],[-.82,2.74],[-.5,2.78],[.4,2.78],[-.1,2.8],[.12,2.62],[-.52,2.6],[.5,2.7]])m.starts.push({p,yaw:toward(p,middle)});
   // A cat spawn point (every map has one): behind the fruit bowl.
   m.spawns.push({p:[.2,3.44]});
-  // ----- Pickups, for a Free For All played here: boxes of ammunition below, the power weapons up on the glass shelf.
-  const pickup=(p,weapon)=>m.pickups.push({p:p.map(r4),weapon});
-  pickup([-.25,2.63],0);pickup([.75,3.1],0);pickup([-.75,3.12],2);pickup([0,3.44],4);pickup([.15,3.2],5);pickup([-.25,3.2],3);
+  // (No pickups: nobody is armed in the fridge, kitchen_sim `Rules::hall`.)
   return m;
 }
 

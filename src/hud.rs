@@ -346,6 +346,9 @@ impl Show {
                 // Hands and feet: no gun, no rounds, no stim (the stim's key dodges).
                 show.fight = fight(g, me, cx);
                 show.abilities.retain(|a| a.icon != Icon::Stim);
+            } else if g.feast.rules.hall {
+                // The fridge everyone meets in: nobody is armed, so no gun, no rounds and no stim.
+                show.abilities.retain(|a| a.icon != Icon::Stim);
             } else {
                 show.arms = Some(arms(g, me, cx));
             }
