@@ -355,6 +355,11 @@ pub fn receive(world: &mut World) {
                             crate::reload::hear(&mut world.resource_mut::<crate::arena::Game>(), &v);
                             None
                         }
+                        // The smoke the bug spray has left (smoke.rs), which the frames do not carry: whenever it changes.
+                        "smoke" => {
+                            crate::smoke::hear(&mut world.resource_mut::<crate::arena::Game>().feast, &v);
+                            None
+                        }
                         // The electric griddles' states (griddle.rs): on joining, whenever one is flipped, and every second.
                         "griddle" => {
                             crate::griddle::hear(world, &v);

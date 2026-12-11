@@ -584,6 +584,26 @@ pub struct Swarm {
     pub born: f32,
     pub empty: f32,
 }
+/// The can of bug spray (gun CAN) is a smoke screen: where each puff of it ends (on a wall, a body, a swarm, or at the
+/// end of its reach) it leaves smoke, a cloud PUFF across at first that every further puff into it swells (by volume) up
+/// to SMOKE_MOST, and that hangs for SMOKE_LIFE seconds after the last puff into it. Nothing sees through a cloud
+/// (`Feast::smoked`): a bot loses a rival behind or inside one, and the game hides whoever is behind or inside it and
+/// their name. Smoke stops no round and hurts nobody. At most SMOKES clouds hang at once (the oldest goes first).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Smoke {
+    pub id: u32,
+    /// Its middle and its radius.
+    pub p: [f32; 3],
+    pub r: f32,
+    /// The round's clock at the last puff into it.
+    pub born: f32,
+}
+pub const CAN: usize = 5;
+pub const PUFF: f32 = 0.07;
+pub const SMOKE_MOST: f32 = 0.3;
+pub const SMOKE_LIFE: f32 = 14.;
+pub const SMOKES: usize = 32;
 pub fn infested(swarm: &Swarm, p: [f32; 3]) -> bool {
     (p[0] - swarm.p[0]).abs() <= SWARM[0]
         && (p[2] - swarm.p[2]).abs() <= SWARM[1]
@@ -793,6 +813,9 @@ pub struct Feast {
     pub projectiles: Vec<Projectile>,
     pub splats: Vec<Splat>,
     pub pests: Vec<Swarm>,
+    /// The smoke the bug spray has left (`Smoke`).
+    pub smokes: Vec<Smoke>,
+    next_smoke: u32,
     pub stage: Stage,
     pub elapsed: f32,
     pub famine_at: f32,
@@ -932,6 +955,8 @@ impl Feast {
             projectiles: vec![],
             splats: vec![],
             pests: vec![],
+            smokes: vec![],
+            next_smoke: 1,
             next_round: 1,
             next_splat: 1,
             next_pest: 1,
@@ -2017,6 +2042,9 @@ impl Feast {
     /// person's look that step, a bot's way it faces), climbing CLIMB more than the last (AIMED of that while it aims).
     /// So a burst at a hotdog walking across is swept with it, or it walks off the body.
     fn volleys(&mut self, dt: f32) {
+        // (Smoke thins out and goes: `Smoke`.)
+        let now = self.elapsed;
+        self.smokes.retain(|c| now - c.born < SMOKE_LIFE);
         let _t = crate::prof::span("volleys");
         for i in 0..self.players.len() {
             if self.players[i].volley == 0 {
@@ -2398,6 +2426,10 @@ impl Feast {
             if zombie.is_none() && opponent.is_none() {
                 self.splat(&q, point);
             }
+            // A puff of the can leaves its smoke there.
+            if w == CAN {
+                self.puff(point - dir * 0.01);
+            }
             // The solid object that stopped it is nudged where it was hit, as a zombie would be.
             if let Some(hit) = prop.filter(|hit| early.is_none() && hit.distance as f32 <= stop && !splash && self.tune.zombie[w] > 0.) {
                 let push = actor::HIT_IMPULSE * (self.tune.zombie[w] * q.power()) as f64;
@@ -2407,6 +2439,33 @@ impl Feast {
                 self.burst(&q, point - dir * 0.004, zombie, opponent);
             }
         }
+    }
+    /// A puff of the can ends at `point`: the cloud it is in (or touches) swells and hangs on; with none there, a new
+    /// one begins. See `Smoke`.
+    pub fn puff(&mut self, point: Vec3) {
+        let now = self.elapsed;
+        if let Some(cloud) = self.smokes.iter_mut().find(|c| Vec3::from_array(c.p).distance(point) <= c.r + PUFF * 0.5) {
+            // (It swells by the puff's volume, and drifts a little towards where the puff came.)
+            let grown = (cloud.r.powi(3) + PUFF.powi(3)).cbrt().min(SMOKE_MOST);
+            let middle = Vec3::from_array(cloud.p).lerp(point, 0.08);
+            (cloud.r, cloud.p, cloud.born) = (grown, middle.to_array(), now);
+            return;
+        }
+        if self.smokes.len() >= SMOKES {
+            self.smokes.remove(0);
+        }
+        self.smokes.push(Smoke { id: self.next_smoke, p: point.to_array(), r: PUFF, born: now });
+        self.next_smoke += 1;
+    }
+    /// Whether smoke hides `b` from `a`: the straight line between them passes through a cloud.
+    pub fn smoked(&self, a: Vec3, b: Vec3) -> bool {
+        let along = b - a;
+        let length = along.length_squared();
+        self.smokes.iter().any(|c| {
+            let middle = Vec3::from_array(c.p);
+            let t = if length > 1e-9 { ((middle - a).dot(along) / length).clamp(0., 1.) } else { 0. };
+            (a + along * t).distance_squared(middle) <= c.r * c.r
+        })
     }
     /// Where a round ended, or a body it hit, for the renderers to splatter.
     fn splat(&mut self, q: &Projectile, point: Vec3) {
@@ -3013,7 +3072,7 @@ impl Feast {
                 // It sees its rival where nothing solid is in the way of a round at it; then it aims as a person does
                 // (aim.rs), at the chest (a relish glob at the feet).
                 let o = muzzle(&p);
-                let mut seen = gun != MAYO && self.cover(o, self.aim(id, centre, v, self.tune.speed[gun])) + 0.02 >= far && far <= self.tune.range[gun] * 0.95;
+                let mut seen = gun != MAYO && self.cover(o, self.aim(id, centre, v, self.tune.speed[gun])) + 0.02 >= far && far <= self.tune.range[gun] * 0.95 && !self.smoked(o, centre);
                 let mut shot = None;
                 if seen {
                     let (mark, face) = self.mark(o, &prey, gun);
@@ -3649,6 +3708,52 @@ mod tests {
         s.tick(CALM + 0.2);
         assert!(!s.pests.iter().any(|x| x.id == swarm.id));
         assert!((before - s.players[0].hp - 2.2 * (CALM + 0.2)).abs() < 0.05);
+    }
+    #[test]
+    fn the_can_leaves_smoke_where_its_puffs_end_which_swells_hangs_and_hides_a_rival_from_a_bot() {
+        let mut s = Feast::new(false);
+        s.warmup = f32::INFINITY;
+        for (i, p) in s.players.iter_mut().enumerate() {
+            (p.bot, p.p) = (false, [-1.5 + i as f32 * 0.1, FLOOR, 3.5]);
+        }
+        (s.players[0].p, s.players[0].yaw, s.players[0].pitch) = ([0., FLOOR, 3.2], 0., 0.);
+        (s.players[0].owned[CAN], s.players[0].ammo[CAN], s.players[0].weapon, s.players[0].gun) = (true, 40, CAN, CAN);
+        assert!(s.smokes.is_empty());
+        assert!(s.fire(1, Vec3::NEG_Z, CAN));
+        for _ in 0..60 {
+            s.step(1. / 60.);
+        }
+        // One puff, at the end of the can's reach in front of it, a small cloud.
+        assert_eq!(s.smokes.len(), 1, "{:?}", s.smokes);
+        let first = s.smokes[0].clone();
+        assert!((first.r - PUFF).abs() < 1e-6 && (3.2 - first.p[2] - RANGE[CAN]).abs() < 0.2 && first.p[0].abs() < 0.05, "{first:?}");
+        // More puffs into it swell it, up to the most, and it stays one cloud.
+        for _ in 0..30 {
+            s.puff(Vec3::from_array(first.p));
+        }
+        assert_eq!(s.smokes.len(), 1);
+        assert!(s.smokes[0].r > first.r * 2. && s.smokes[0].r <= SMOKE_MOST);
+        // Nothing sees through it or out of it; beside it, the view is clear.
+        let (middle, r) = (Vec3::from_array(s.smokes[0].p), s.smokes[0].r);
+        assert!(s.smoked(middle - Vec3::X, middle + Vec3::X) && s.smoked(middle, middle + Vec3::X));
+        assert!(!s.smoked(middle - Vec3::X + Vec3::Z * (r + 0.05), middle + Vec3::X + Vec3::Z * (r + 0.05)));
+        assert!(!s.smoked(middle + Vec3::X * (r + 0.1), middle + Vec3::X));
+        // It hurts nobody, and it goes SMOKE_LIFE seconds after the last puff into it.
+        let hp: Vec<f32> = s.players.iter().map(|p| p.hp).collect();
+        for _ in 0..((SMOKE_LIFE - 1.) * 60.) as usize {
+            s.step(1. / 60.);
+        }
+        assert_eq!(s.smokes.len(), 1);
+        for _ in 0..90 {
+            s.step(1. / 60.);
+        }
+        assert!(s.smokes.is_empty());
+        assert_eq!(s.players.iter().map(|p| p.hp).collect::<Vec<_>>(), hp);
+        // No more clouds than SMOKES hang at once.
+        for i in 0..SMOKES + 5 {
+            s.puff(Vec3::new(i as f32 * 2., FLOOR, 0.));
+        }
+        assert_eq!(s.smokes.len(), SMOKES);
     }
     #[test]
     fn bug_spray_clears_a_swarm_and_passes_through_hotdogs() {

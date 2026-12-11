@@ -68,7 +68,7 @@ pub const CHUNK_LIMIT: usize = 32 << 20;
 /// The most a header or a summary may inflate to.
 const META_LIMIT: usize = 8 << 20;
 /// The text kinds a chunk's context keeps the latest of.
-pub const CONTEXT: [&str; 7] = ["map", "tuning", "cards", "griddle", "kungfu", "ammo", "titan"];
+pub const CONTEXT: [&str; 8] = ["map", "tuning", "cards", "griddle", "kungfu", "ammo", "titan", "smoke"];
 
 const HEADER: u8 = 1;
 const CHUNK: u8 = 2;

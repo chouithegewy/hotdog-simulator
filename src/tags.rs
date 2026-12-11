@@ -192,12 +192,16 @@ fn marks(p: &Player) -> [f32; 2] {
 
 /// Whether anything that hides a hotdog stands between the eye and `target`: a block, a raised deck or a
 /// loose object (but not `carried`, the one the player holds in front of its own eyes). The forcefield,
-/// which stops everything while it stands, is blue glass, and is seen through.
+/// which stops everything while it stands, is blue glass, and is seen through. Smoke (the bug spray's) hides too.
 pub fn hidden(feast: &Feast, eye: Vec3, target: Vec3, carried: Option<usize>) -> bool {
     let to = target - eye;
     let length = to.length();
     if length < 1e-4 {
         return false;
+    }
+    // (Nor is anybody seen through the bug spray's smoke.)
+    if feast.smoked(eye, target) {
+        return true;
     }
     let way = to / length;
     let field = feast.level.fort.as_ref().map(|fort| fort.field.map(|v| v as f32));

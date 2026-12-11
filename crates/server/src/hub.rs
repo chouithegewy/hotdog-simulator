@@ -55,6 +55,10 @@
 //! game waiting in its lobby, or a new one. With `--one-game` (and in tests: `Hub::new`) there is the one room, as the
 //! server always was.
 //!
+//! **Smoke.** The clouds the bug spray leaves (kitchen_sim::feast `Smoke`) travel as JSON text beside the frames too:
+//! every game socket is sent `{type:'smoke',clouds:[{id,p,r,born}]}` when it sits down while any hangs, and at every
+//! frame step at which any has begun, swollen or gone.
+//!
 //! A socket is a game socket (the game, in a browser or native: join, then commands) or a page's lobby socket (hello,
 //! then the lobby's messages: names, colours, ready, team, the leader's choice, chat, voice signalling).
 use crate::config::Net;
@@ -185,17 +189,19 @@ pub struct Room {
     /// The hotdogs' reserves and reloads (kitchen_sim::magazine) as every game socket was last told them; None before
     /// the first.
     ammo_sent: Option<String>,
+    /// The smoke (kitchen_sim::feast `Smoke`) as every game socket was last told it; None before the first.
+    smoke_sent: Option<String>,
     /// Every match recorded, from a spectator's view (replay.rs): off unless the server gives it a folder.
     pub replays: crate::replay::Replays,
 }
 impl Room {
     fn new(id: u32, name: String, hall: bool, lobby: Lobby, game: u64) -> Room {
-        Room { id, name, hall, lobby, game, cards_sent: None, griddles_sent: None, kungfu_sent: None, titan_sent: None, ammo_sent: None, replays: crate::replay::Replays::off() }
+        Room { id, name, hall, lobby, game, cards_sent: None, griddles_sent: None, kungfu_sent: None, titan_sent: None, ammo_sent: None, smoke_sent: None, replays: crate::replay::Replays::off() }
     }
     /// A new game has been built here: it is game number `game`, and nothing has been said of it yet.
     fn renew(&mut self, game: u64) {
         self.game = game;
-        (self.cards_sent, self.griddles_sent, self.kungfu_sent, self.titan_sent, self.ammo_sent) = (None, None, None, None, None);
+        (self.cards_sent, self.griddles_sent, self.kungfu_sent, self.titan_sent, self.ammo_sent, self.smoke_sent) = (None, None, None, None, None, None);
     }
     /// Whether the tuning may be changed from a game socket: in the sandbox, on a --dev server.
     fn tunable(&self) -> bool {
@@ -234,6 +240,9 @@ impl Room {
         }
         if feast.kungfu.is_none() && feast.cards.is_none() && !feast.players.is_empty() {
             out.push(ammo_text(&feast.stocks()));
+        }
+        if !feast.smokes.is_empty() {
+            out.push(smoke_text(&feast.smokes));
         }
         out
     }
@@ -315,6 +324,15 @@ impl Room {
         }
         self.ammo_sent = Some(told.clone());
         self.everyone(peers, tick, &told);
+    }
+    /// Every frame step: the smoke the bug spray has left (kitchen_sim::feast `Smoke`), which a frame does not carry, to
+    /// every game socket when any of it has changed (a cloud begun, swollen or gone) since it was last sent.
+    fn tell_smoke(&mut self, peers: &BTreeMap<u64, Peer>, tick: u32) {
+        let told = smoke_text(&self.lobby.game.feast.smokes);
+        if self.smoke_sent.as_ref().is_none_or(|sent| *sent != told) && !(self.smoke_sent.is_none() && self.lobby.game.feast.smokes.is_empty()) {
+            self.smoke_sent = Some(told.clone());
+            self.everyone(peers, tick, &told);
+        }
     }
     /// The game as the fridge's list shows it: its number and name, the mode and the map chosen for its next round, its
     /// stage, how many are in it of how many it holds, and who leads it.
@@ -816,6 +834,7 @@ impl Hub {
             room.tell_kungfu(peers, tick);
             room.tell_titan(peers, tick, hz);
             room.tell_ammo(peers, tick);
+            room.tell_smoke(peers, tick);
         }
         let spent = started.elapsed();
         self.stats.steps += 1;
@@ -996,6 +1015,16 @@ pub fn ammo_text(stocks: &[kitchen_sim::magazine::Stock]) -> String {
         hotdogs: &'a [kitchen_sim::magazine::Stock],
     }
     protocol::encode(&Told { r#type: "ammo", hotdogs: stocks })
+}
+/// The smoke as game sockets are told it: `{type:'smoke',clouds}` with each cloud's id, middle, radius and the round's
+/// clock at the last puff into it (kitchen_sim::feast `Smoke`).
+pub fn smoke_text(clouds: &[kitchen_sim::feast::Smoke]) -> String {
+    #[derive(Serialize)]
+    struct Told<'a> {
+        r#type: &'static str,
+        clouds: &'a [kitchen_sim::feast::Smoke],
+    }
+    protocol::encode(&Told { r#type: "smoke", clouds })
 }
 /// One game socket's frame: the shared `frame` (and its `state`) with this client's ack and body, encoded against
 /// what it acknowledged (or as JSON), with the shots, splats and knocks it has not been told of yet.

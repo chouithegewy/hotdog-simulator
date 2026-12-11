@@ -31,6 +31,9 @@
 //!        temperature in degrees Celsius and the hotdog that last switched it on (0: none), to every game socket when it sits
 //!        down, whenever one is flipped (or a new round begins), and every `griddle::SYNC` seconds; a client carries the
 //!        temperature on between them by the same law (`Griddle::advance`). The frames are unchanged. A map without one sends nothing.
+//!   The bug spray's smoke (kitchen_sim::feast `Smoke`; hub.rs `tell_smoke`):
+//!   out  {type:'smoke',clouds:[{id,p,r,born}]}: every cloud that hangs now (its middle, its radius, the round's clock at the
+//!        last puff into it), to every game socket when it sits down while any hangs and whenever any begins, swells or goes.
 //! A join's `sandbox` (an object of the page's address as keys and values: kitchen_sim::rules) asks for the dev sandbox;
 //! a server started with --dev sets it up when nobody is playing (lobby.rs `sandbox`), any other passes it over. A
 //! frame says what the game is played by (`rules`), so a client sees whether it got it.
