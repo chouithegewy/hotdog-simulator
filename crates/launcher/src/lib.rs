@@ -18,8 +18,9 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command;
 
-/// The features of x86-64-v2, and those x86-64-v3 adds (as rustc's target-cpu names them).
-fn level() -> Option<&'static str> {
+/// The best level this processor runs, by the features of x86-64-v2 and those x86-64-v3 adds (as rustc's target-cpu
+/// names them); none below v2. (The self-updating client asks too: crates/client.)
+pub fn level() -> Option<&'static str> {
     #[cfg(target_arch = "x86_64")]
     {
         use std::arch::is_x86_feature_detected as has;

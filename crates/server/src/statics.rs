@@ -6,6 +6,8 @@
 //!   its `/devlink.js`) and tuning panel (`/tune.js`, `/tune.css`), its lobby and touch-control scripts and
 //!   styles, both browser builds (`/pkg/`, `/pkg-webgpu/`) and `/assets/`, except the personal source images that
 //!   .gitignore keeps out of the repository, and the licences page `/THIRD_PARTY_LICENSES.html`;
+//! - the native game, for the client that keeps itself current (crates/client): `/native/PLATFORM/manifest.json`, the
+//!   files it names as `/native/PLATFORM/blobs/SHA256.gz`, and the client itself, `/native/PLATFORM/hotdog-client`;
 //! - the map editor: `/editor/` with its scripts, styles and fonts, the shared map rules and the loose objects'
 //!   shapes it draws (`/tools/network/map.mjs`, `/tools/network/presets.mjs`), the maps, and at `/assets/maps/` the
 //!   list of maps as JSON ({file, name} each).
@@ -48,6 +50,8 @@ static GAME: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"^/(lobby|touch|tune)\.(js|css)$",
         r"^/devlink\.js$",
         r"^/(pkg|pkg-webgpu|assets)(/[0-9A-Za-z_][0-9A-Za-z_.-]*)+$",
+        // What the self-updating native client fetches (crates/client; tools/publish-native.sh writes it).
+        r"^/native/[0-9a-z_-]+/(manifest\.json|hotdog-client|blobs/[0-9a-f]{64}\.gz)$",
     ]
     .iter()
     .map(|pattern| Regex::new(pattern).expect("a valid pattern"))
@@ -319,6 +323,31 @@ mod tests {
         std::fs::write(root.join("THIRD_PARTY_NOTICES.md"), b"notes").unwrap();
         let response = serve(&root, &Method::GET, "/THIRD_PARTY_NOTICES.md", &HeaderMap::new()).await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    #[tokio::test]
+    async fn the_native_build_is_handed_out_as_the_client_asks_for_it_and_nothing_beside() {
+        let root = std::env::temp_dir().join(format!("hotdog-statics-native-{}", std::process::id()));
+        let (native, sum) = (root.join("native/linux-x86_64"), "0123456789abcdef".repeat(4));
+        std::fs::create_dir_all(native.join("blobs")).unwrap();
+        std::fs::write(native.join("manifest.json"), b"{}").unwrap();
+        std::fs::write(native.join("hotdog-client"), b"client").unwrap();
+        std::fs::write(native.join("blobs").join(format!("{sum}.gz")), b"gzipped").unwrap();
+        std::fs::write(native.join("notes.txt"), b"not for anyone").unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::ACCEPT_ENCODING, "gzip, br".parse().unwrap());
+        for (path, body) in [("manifest.json", &b"{}"[..]), ("hotdog-client", b"client"), (&format!("blobs/{sum}.gz"), b"gzipped")] {
+            let response = serve(&root, &Method::GET, &format!("/native/linux-x86_64/{path}"), &headers).await;
+            let (parts, bytes) = response.into_parts();
+            assert_eq!(parts.status, StatusCode::OK, "{path}");
+            // (A blob is gzip as a file, not as an encoding: the client unpacks it itself.)
+            assert!(parts.headers.get(header::CONTENT_ENCODING).is_none(), "{path}");
+            assert_eq!(&axum::body::to_bytes(bytes, 1 << 20).await.unwrap()[..], body, "{path}");
+        }
+        for path in ["notes.txt", "blobs/", "blobs/short.gz", &format!("blobs/{sum}"), "../../index.html"] {
+            let response = serve(&root, &Method::GET, &format!("/native/linux-x86_64/{path}"), &headers).await;
+            assert_ne!(response.status(), StatusCode::OK, "{path}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
     #[tokio::test]

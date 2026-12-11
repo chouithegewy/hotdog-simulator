@@ -86,6 +86,7 @@ jobs:
             crates/kitchen-ffi -> ../../target-ci
             crates/server -> ../../target-ci
             crates/launcher -> ../../target-ci
+            crates/client -> ../../target-ci
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: kitchen-sim
         run: >-
@@ -100,6 +101,9 @@ jobs:
       - name: launcher
         if: ${{ !cancelled() }}
         run: cargo test --release --manifest-path crates/launcher/Cargo.toml
+      - name: self-updating client
+        if: ${{ !cancelled() }}
+        run: cargo test --release --manifest-path crates/client/Cargo.toml
 
   client:
     name: client

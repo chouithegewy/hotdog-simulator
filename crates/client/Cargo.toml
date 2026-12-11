@@ -1,0 +1,28 @@
+[package]
+name = "hotdog-client"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+authors = ["David Nunes-Childs"]
+description = "The Linux client that keeps itself current: fetches the game the server publishes, whenever it changes, and runs it."
+
+# A package of its own, built for plain x86-64 like the launchers (tools/build-linux.sh), so that it runs on any 64-bit
+# x86 processor and chooses the game's build for it. It is the one program a player keeps: the game it runs is fetched.
+
+[dependencies]
+hotdog-launcher = { path = "../launcher" }
+# The server's files over https (rustls, with Mozilla's roots compiled in) or, for a server on a local network, http.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+# (rustls with ring, as the game has it: no C library to build.)
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+sha2 = "0.10"
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

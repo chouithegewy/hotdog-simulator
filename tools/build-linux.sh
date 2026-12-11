@@ -9,6 +9,8 @@
 #                                         processor, with the same arguments; --cpu v2|v3 or HOTDOG_CPU forces one
 #   bin/hotdog-simulator-v3, -v2          the game compiled for x86-64-v3 (AVX2, FMA, BMI2) and for x86-64-v2
 #   bin/hotdog-server-v3, -v2             the server, the same
+#   hotdog-client                         the client that keeps itself current (crates/client): it fetches the game a
+#                                         server publishes (tools/publish-native.sh) and runs it; needs nothing else here
 #   assets/                               what the game loads, one copy for both builds
 #   README.md, LICENSE, COPYRIGHT, THIRD_PARTY_NOTICES.md, THIRD_PARTY_LICENSES.html, HOW-TO-RUN.txt
 #
@@ -79,6 +81,9 @@ if [ -z "${CPU:-}" ]; then
   "${build[@]}" --release --target-dir "$prefix-launcher" --manifest-path crates/launcher/Cargo.toml
   cp "$prefix-launcher/$triple/release/hotdog-launch-game" "$stage/hotdog-simulator"
   cp "$prefix-launcher/$triple/release/hotdog-launch-server" "$stage/hotdog-server"
+  echo "== the client that keeps itself current (plain x86-64)"
+  "${build[@]}" --release --target-dir "$prefix-launcher" --manifest-path crates/client/Cargo.toml
+  cp "$prefix-launcher/$triple/release/hotdog-client" "$stage/hotdog-client"
 fi
 dist_stage_assets "$stage/assets" native
 dist_stage_docs "$stage" linux

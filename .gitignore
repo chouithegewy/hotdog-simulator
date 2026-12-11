@@ -48,3 +48,4 @@
 
 # The original Pixabay downloads the Kung Fu clips are cut from (THIRD_PARTY_NOTICES.md): the owner's copy only.
 /assets/audio/*.mp3
+/native

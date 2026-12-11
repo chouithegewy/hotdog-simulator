@@ -526,6 +526,12 @@ make_bundle() {
     [ -s "$stage/web/$member" ] || fail "$web_package has no $member"
   done
   echo "$release" >"$stage/web/assets/release.txt"
+  # The game itself, for the Linux client that keeps itself current (crates/client): what it fetches, under this
+  # release's name, at /native/linux-x86_64/. A package of one CPU level (CPU=...) has nothing to publish.
+  if tar -tzf "$linux_package" | grep -q '/bin/hotdog-simulator-v3$'; then
+    "$(dirname "$SELF")/../publish-native.sh" "$linux_package" "$stage/web/native/linux-x86_64" "$release" >&2
+    [ -s "$stage/web/native/linux-x86_64/manifest.json" ] || fail "the native build was not published"
+  fi
   {
     echo "release=$release"
     echo "version=${package_version/-/+}"

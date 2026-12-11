@@ -52,7 +52,7 @@ command -v python3 >/dev/null || { echo "python3 is missing" >&2; exit 1; }
 
 # The programs: the game (every feature, so that the Ultra tier's crates are in as well), the server and the launchers.
 # crates/kitchen-sim is in all of them; crates/kitchen-ffi is a library for other programs, in no package.
-manifests=(Cargo.toml crates/server/Cargo.toml crates/launcher/Cargo.toml)
+manifests=(Cargo.toml crates/server/Cargo.toml crates/launcher/Cargo.toml crates/client/Cargo.toml)
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/hotdog-licenses.XXXXXX")
 trap 'rm -rf "$work"' EXIT
