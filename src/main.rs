@@ -115,6 +115,12 @@ fn main() {
                         title: "HOTDOG SIMULATOR".into(),
                         resolution: (1280, 720).into(),
                         present_mode,
+                        // `--fullscreen` (or HOTDOG_FULLSCREEN=1) starts filling the screen; F11 changes it (visuals.rs).
+                        mode: if cfg!(not(target_arch = "wasm32")) && (std::env::args().any(|a| a == "--fullscreen") || std::env::var("HOTDOG_FULLSCREEN").is_ok_and(|v| v == "1")) {
+                            bevy::window::WindowMode::BorderlessFullscreen(bevy::window::MonitorSelection::Current)
+                        } else {
+                            bevy::window::WindowMode::Windowed
+                        },
                         canvas: Some("#game".into()),
                         fit_canvas_to_parent: true,
                         prevent_default_event_handling: false,

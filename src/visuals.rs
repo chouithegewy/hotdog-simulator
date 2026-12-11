@@ -239,6 +239,8 @@ impl Plugin for VisualsPlugin {
             .init_resource::<ArenaBounds>()
             .insert_resource(crate::quality::best())
             .init_resource::<Stage>()
+            .add_systems(PostUpdate, hold_occlusion)
+            .add_systems(Update, full_screen)
             .add_systems(
                 Update,
                 (
@@ -1014,6 +1016,7 @@ fn dress_cameras(
                 Vignette,
                 ChromaticAberration,
                 ScreenSpaceAmbientOcclusion,
+                OcclusionHeld,
             )>();
             camera.remove::<(DepthPrepass, NormalPrepass, MotionVectorPrepass)>();
             // Without multisampling `viewmodel::stack` gives the finished picture FXAA. At Low and Lowest, with a lamp
@@ -1343,6 +1346,42 @@ fn photo_camera(
             .looking_at(Vec3::new(shot[3], shot[4], shot[5]), Vec3::Y);
         if let Projection::Perspective(perspective) = &mut *projection {
             perspective.fov = shot[6].to_radians();
+        }
+    }
+}
+
+/// A camera whose ambient occlusion is taken off while the window is too small for it ([`hold_occlusion`]).
+#[derive(Component)]
+pub struct OcclusionHeld;
+
+/// Ambient occlusion works on the depth at five sizes, each half the last, so a picture under 16 pixels a side has no
+/// room for them and the renderer stops with an error. A window can be that small: a tiling window manager gives one
+/// that opens behind a full-screen window no size at all. Under 64 pixels the occlusion is taken off, and put back
+/// when the window has grown.
+fn hold_occlusion(
+    mut commands: Commands,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    with: Query<Entity, With<ScreenSpaceAmbientOcclusion>>,
+    held: Query<Entity, With<OcclusionHeld>>,
+) {
+    let Ok(window) = windows.single() else { return };
+    if window.physical_width().min(window.physical_height()) < 64 {
+        for camera in &with {
+            commands.entity(camera).remove::<ScreenSpaceAmbientOcclusion>().insert(OcclusionHeld);
+        }
+    } else {
+        for camera in &held {
+            commands.entity(camera).remove::<OcclusionHeld>().insert(ScreenSpaceAmbientOcclusion { constant_object_thickness: 0.03, ..default() });
+        }
+    }
+}
+
+/// F11 fills the screen with the game's window, or gives it back (natively; in a browser F11 is the browser's own).
+fn full_screen(keys: Res<ButtonInput<KeyCode>>, mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>) {
+    use bevy::window::{MonitorSelection, WindowMode};
+    if cfg!(not(target_arch = "wasm32")) && keys.just_pressed(KeyCode::F11) {
+        for mut window in &mut windows {
+            window.mode = if window.mode == WindowMode::Windowed { WindowMode::BorderlessFullscreen(MonitorSelection::Current) } else { WindowMode::Windowed };
         }
     }
 }
