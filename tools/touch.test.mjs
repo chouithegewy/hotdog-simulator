@@ -4,6 +4,7 @@
 // and gestures.
 //   node --test tools/touch.test.mjs
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {steer,shown,CAN,BUTTON,REACH,DEAD,OWN,clock,replayWords,along,pair,tapped} from '../touch.js';
 
@@ -104,6 +105,22 @@ test('Kung Fu: the buttons are the fight\'s, the special lit when the chi is ful
 test('touches on the page\'s own panels are left to them', ()=>{
  const own=OWN.split(',');
  for(const part of ['button','input','.lobby','.touch-menu','.chat-form','.tune'])assert.ok(own.includes(part),part);
+});
+
+test('in the fridge nobody is armed: no gun, strike or scope buttons, and the trigger only throws', ()=>{
+ const alive=CAN.PLAY|CAN.ALIVE,armed=alive|CAN.PRIMARY|CAN.SECONDARY|CAN.SNIPER;
+ assert.deepEqual(shown(armed,false,true).map(([name])=>name),['JUMP','CROUCH','PRONE','STIM']);
+ assert.equal(shown(armed|CAN.CARRY,false,true).find(([n])=>n==='FIRE')?.[1],'Throw','what it carries can still be thrown');
+ for(const name of ['FIRE','MELEE','SCOPE','PRIMARY','SECONDARY','SWAP'])assert.ok(names(armed).includes(name),`outside the fridge: ${name}`);
+});
+
+test('the lobby on a touch screen: folded to what is done now, the rest behind More, and nothing of it on a desktop', ()=>{
+ assert.ok(OWN.split(',').includes('.lobby-scrim'),'a tap on the dimming closes the sheet, not the game\'s');
+ const lobby=readFileSync(new URL('../lobby.js',import.meta.url),'utf8'),touch=readFileSync(new URL('../touch.css',import.meta.url),'utf8'),css=readFileSync(new URL('../lobby.css',import.meta.url),'utf8');
+ const folded=touch.match(/\.lobby:not\(\.sheet\)>:not\(([^)]*)\)\{display:none\}/);assert.ok(folded,'the folded panel\'s rule');
+ for(const part of folded[1].split(','))assert.ok(part.startsWith('#')?lobby.includes(`id="${part.slice(1)}"`):lobby.includes(`class="${part.slice(1)}`),`${part} is in the panel`);
+ for(const id of ['lobby-more','lobby-scrim','lobby-top-title'])assert.ok(lobby.includes(`id="${id}"`),id);
+ assert.match(css,/\.lobby-top,\.lobby-scrim\{display:none\}/,'lobby.css (every page) hides them: touch.css is a touch screen\'s alone');
 });
 
 test('a replay shows none of the game\'s buttons: its own bar, and touches on it are left to it', ()=>{

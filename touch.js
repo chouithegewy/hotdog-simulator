@@ -30,7 +30,7 @@ export const BUTTON={FIRE:1,JUMP:2,MELEE:4,CROUCH:8,PRONE:16,STIM:32,SWAP:64,PRI
 /** What the game says this player can do (src/touch.rs `can`). */
 export const CAN={PLAY:1,ALIVE:2,BUILD:4,READY:8,SNIPER:16,SCOPED:32,CARRY:64,BACON:128,GRASP:256,PICKUP:512,FAMINE:1024,EAT:2048,PRONE:4096,CROUCH:8192,PRIMARY:16384,SECONDARY:32768,SECOND:65536,STIM:131072,STIM_WAIT:262144,OVER:524288,WATCH:1048576,LOBBY:2097152,TABLE:4194304,GO:8388608,PICK:16777216,HINTS:33554432,HINTS_ON:67108864,SWITCH:134217728,FIGHT:268435456,CHI:536870912,REPLAY:1073741824,GIANT:2147483648};
 /** Where a touch belongs to the page, not to the controls: its buttons and boxes, the lobby, the menus, and the sandbox's badge and tuning panel (tune.js). */
-export const OWN='a,button,input,select,textarea,label,.lobby,.touch-menu,.touch-bar,.touch-show,.touch-replay,.replay-note,.mission,.chat.open,.chat-form,.error,.tune';
+export const OWN='a,button,input,select,textarea,label,.lobby,.lobby-scrim,.touch-menu,.touch-bar,.touch-show,.touch-replay,.replay-note,.mission,.chat.open,.chat-form,.error,.tune';
 /** The stick's reach in CSS pixels, and the share of it that does nothing (a resting thumb). */
 export const REACH=56,DEAD=.12;
 
@@ -42,7 +42,7 @@ export function steer(dx,dy,reach=REACH,dead=DEAD){const far=Math.hypot(dx,dy);i
  * (Fully Loaded) only two: Flip (the trigger; Pick while this player picks who gets an action card, the hotdog it looks
  * at) and Stop (the scope; Me while it picks, the one way by touch to give the card to itself), greyed while they do
  * nothing. */
-export function shown(state,latched=false){const has=bit=>(state&bit)!==0,out=[];
+export function shown(state,latched=false,fridge=false){const has=bit=>(state&bit)!==0,out=[];
  if(has(CAN.REPLAY))return out;
  if(has(CAN.TABLE)&&!has(CAN.LOBBY))return [['FIRE',has(CAN.PICK)?'Pick':'Flip',has(CAN.GO)||has(CAN.PICK)?'':'dim'],['SCOPE',has(CAN.PICK)?'Me':'Stop',has(CAN.GO)||has(CAN.PICK)?'':'dim']];
  if(has(CAN.LOBBY)||!has(CAN.PLAY)){if(has(CAN.OVER))out.push(['ROUND','New round','wide']);return out}
@@ -68,7 +68,11 @@ export function shown(state,latched=false){const has=bit=>(state&bit)!==0,out=[]
  if(has(CAN.BUILD))out.push(['READY',has(CAN.READY)?'Ready ✓':'Ready','wide'+(has(CAN.READY)?' on':'')]);
  // The hints (H has no button of its own otherwise): in a round this player plays, to hide them or show them again.
  if(has(CAN.HINTS))out.push(['HINTS',has(CAN.HINTS_ON)?'Hide hints':'Hints','wide'+(has(CAN.HINTS_ON)?'':' dim')]);
+ // The fridge everybody arrives in (lobby.js: body[data-lobby=hall]) arms nobody: no gun, no strike, no scope; the trigger
+ // only throws what is carried.
+ if(fridge)return out.filter(([name])=>!UNARMED.has(name)&&(name!=='FIRE'||has(CAN.CARRY)));
  return out}
+const UNARMED=new Set(['MELEE','SCOPE','PRIMARY','SECONDARY','SWAP']);
 
 /** A replay's time as the bar says it (m:ss, or h:mm:ss), from milliseconds. */
 export function clock(ms){const s=Math.max(0,Math.floor((Number(ms)||0)/1000));const h=Math.floor(s/3600),m=Math.floor(s/60)%60,r=String(s%60).padStart(2,'0');return h?`${h}:${String(m).padStart(2,'0')}:${r}`:`${m}:${r}`}
@@ -162,7 +166,7 @@ export function start(){
  const view=()=>!enabled||locked?'off':want();
  function render(){
   if(!(pad.state&CAN.PLAY&&pad.state&CAN.ALIVE)){latched=false;pad.down&=~BUTTON.CROUCH}
-  const now=view(),list=now==='off'?[]:shown(pad.state,latched),key=now+JSON.stringify(list)+(window.hotdogLobby?'mp':'');
+  const now=view(),list=now==='off'?[]:shown(pad.state,latched,document.body.dataset.lobby==='hall'),key=now+JSON.stringify(list)+(window.hotdogLobby?'mp':'');
   pad.on=enabled&&!locked;root.classList.toggle('touch-on',pad.on);root.dataset.touch=pad.on?now:'off';root.dataset.touchView=want();
   // The menu button while they are on and there is something to play; the button that brings them back once they were hidden.
   bar.hidden=now==='off'||now==='replay';show.hidden=enabled||locked||forced===false||want()==='off'||remember('touch')!=='off';
@@ -248,6 +252,9 @@ export function start(){
  // A mouse that captures the pointer is playing: the controls step aside until it lets go.
  document.addEventListener('pointerlockchange',()=>{locked=!!document.pointerLockElement;if(locked){release();rest()}render()});
  window.addEventListener('resize',()=>{drawn='';render()});
+ // Into the fridge or out of it (lobby.js marks the body), and the lobby's sheet opening over the controls.
+ new MutationObserver(()=>render()).observe(document.body,{attributes:true,attributeFilter:['data-lobby']});
+ window.addEventListener('hotdog:lobby-sheet',event=>{if(event.detail){release();rest()}});
  render();
  // For tools and checks.
  Object.assign(pad,{enable,shown:()=>shown(pad.state,latched),mode:()=>mode,latched:()=>latched,away:()=>away});

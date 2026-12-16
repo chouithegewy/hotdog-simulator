@@ -15,6 +15,35 @@ html.touch-on .lobby .colour{width:36px;height:36px}
 html.touch-on .lobby .team{min-height:36px}
 html.touch-on .lobby-voice button{min-height:38px}
 html.touch-on .lobby .hint,html.touch-on .chat-hint{display:none}
+/* The lobby on a phone (lobby.js): the header is one small block, and the panel is folded to what is done now (in the
+   fridge the games and the row that starts one; in a game the team, Ready and the way back), out of the stick's and the
+   buttons' way. More opens all of it as a sheet in the middle, over a dimmed game with the controls put away. */
+html.touch-on .chapter.lobby-header{top:calc(var(--touch-t) + 6px);left:var(--touch-l);padding:6px 12px 7px;max-width:calc(100% - var(--touch-l) - var(--touch-r))}
+html.touch-on .chapter.lobby-header>.eyebrow{display:none}
+html.touch-on .chapter.lobby-header h1{font-size:15px;margin:0 0 2px}
+html.touch-on .chapter.lobby-header .lobby-next{margin-top:4px}
+html[data-touch=play] .chapter.lobby-header{top:calc(var(--touch-t) + 16px)}
+html.touch-on .lobby-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 8px}
+html.touch-on .lobby .lobby-top .eyebrow{margin:0}
+html.touch-on .lobby-more{flex:none;min-width:68px;min-height:40px;padding:0 16px;border:1px solid #9fc6b355;border-radius:20px;background:#16302c;color:#f4f1df;font:600 12px system-ui,sans-serif;touch-action:manipulation}
+html.touch-on .lobby:not(.sheet){padding:10px 12px 12px;max-height:none}
+html.touch-on .lobby:not(.sheet)>:not(.lobby-top,.lobby-games,#lobby-team-row,#lobby-ready,#lobby-leave){display:none}
+html.touch-on .lobby:not(.sheet) .lobby-games>.eyebrow{display:none}
+html.touch-on .lobby:not(.sheet) .lobby-start{margin:0}
+html.touch-on .lobby:not(.sheet) .lobby-game-list{max-height:112px;overflow:auto;margin-bottom:8px}
+html.touch-on .lobby:not(.sheet) .lobby-game-list .game-note{display:none}
+html.touch-on .lobby:not(.sheet) #lobby-team-row{margin-bottom:8px}
+html.touch-on .lobby button#lobby-ready{min-height:44px}
+/* In the fridge, where the hotdog walks about: top right, clear of the stick on the left and the buttons under it. */
+html.touch-on body[data-lobby=hall] .lobby:not(.sheet){left:auto;right:var(--touch-r);bottom:auto;top:calc(var(--touch-t) + 16px);width:min(300px,44vw)}
+/* In a game's lobby (no stick): where it was, bottom left, now short. */
+html.touch-on body[data-lobby=lobby] .lobby:not(.sheet){left:var(--touch-l);bottom:calc(var(--touch-b) + 8px);width:min(300px,calc(100% - var(--touch-l) - var(--touch-r)))}
+html.touch-on .lobby.sheet{position:fixed;z-index:6;left:50%;top:50%;right:auto;bottom:auto;transform:translate(-50%,-50%);width:min(380px,calc(100% - 24px));max-height:calc(100% - 24px);padding:12px 18px 14px;background:#0d1b1bf5}
+html.touch-on .lobby.sheet .lobby-top{justify-content:flex-end;margin:0 0 4px}
+html.touch-on .lobby.sheet .lobby-top .eyebrow{display:none}
+html.touch-on .lobby.sheet .lobby-more{background:#dfb97b;border:0;color:#172321}
+html.touch-on .lobby-scrim:not([hidden]){display:block;position:fixed;inset:0;z-index:5;background:#0009}
+html.lobby-sheet-open .touch,html.touch-on.lobby-sheet-open .chat:not(.open){visibility:hidden}
 html.touch-on .chat-log{pointer-events:none}
 html.touch-on .chat.open .chat-log{pointer-events:auto;touch-action:pan-y}
 /* The chat: in a round, beside the guns on the left, clear of the buttons; in the lobby, top right, clear of the panel. */
@@ -96,7 +125,22 @@ html[data-touch=lobby] .touch-bar,html[data-touch=table] .touch-bar,html[data-to
 /* Portrait: the same controls, a little smaller and lower, and a word about turning the phone. */
 .touch-turn{display:none;position:absolute;left:50%;top:calc(var(--t) + 40%);transform:translateX(-50%);width:min(280px,80vw);margin:0;padding:9px 14px;border-radius:9px;background:#0d1b1bc4;border:1px solid #9fc6b333;text-align:center;line-height:1.5;color:#dfd7bc;animation:touch-fade 6s forwards}
 @keyframes touch-fade{0%,75%{opacity:1}100%{opacity:0}}
+/* Sideways, the sheet in two columns (each part kept whole) so that it is mostly seen without scrolling; the fridge's folded
+   panel ends above the right column of buttons. */
+@media (orientation:landscape){
+ html.touch-on .lobby.sheet{width:min(720px,calc(100% - 24px));columns:2;column-gap:28px}
+ html.touch-on .lobby.sheet>*{break-inside:avoid}
+ html.touch-on .lobby.sheet .lobby-top{column-span:all}
+ html.touch-on body[data-lobby=hall] .lobby:not(.sheet){max-height:min(156px,calc(100% - 222px));overflow:auto}
+}
+/* A short screen sideways: the hints button goes beside the menu button, clear of the stim's. */
+@media (orientation:landscape) and (max-height:400px){
+ .tb-hints.wide{right:auto;left:calc(var(--l) + 52px);top:calc(var(--t) + 118px)}
+}
 @media (orientation:portrait){
+ /* The fridge: the folded panel under the header, beside the menu button, and the chat's lines under it. */
+ html.touch-on body[data-lobby=hall] .lobby:not(.sheet){top:calc(var(--touch-t) + 76px);left:calc(var(--touch-l) + 52px);width:auto;max-height:170px;overflow:auto}
+ html.touch-on body[data-lobby=hall] .chat:not(.open){top:calc(var(--touch-t) + 262px)}
  /* The lobby: the menu button and the chat under the header, above the panel. */
  html[data-touch=lobby] .touch-bar{top:calc(var(--touch-t) + 138px)}
  html[data-touch=lobby] .chat:not(.open){left:var(--touch-l);right:calc(var(--touch-r) + 116px);width:auto;top:calc(var(--touch-t) + 138px)}

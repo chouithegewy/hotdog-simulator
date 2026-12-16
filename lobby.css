@@ -5,6 +5,8 @@
 .online .mission{display:none}
 .lobby{position:absolute;left:28px;bottom:28px;width:min(360px,calc(100vw - 56px));max-height:calc(100vh - 150px);overflow:auto;padding:17px 21px 14px;background:#0d1b1be8;border:1px solid #9fc6b333;border-radius:9px;box-shadow:0 8px 30px #0004;backdrop-filter:blur(8px);z-index:3}
 .lobby[hidden],.chat[hidden],.chat-form[hidden]{display:none}
+/* The fold's row and the dimming under the open sheet are a touch screen's alone (touch.css). */
+.lobby-top,.lobby-scrim{display:none}
 .lobby .eyebrow{margin:0 0 9px}.lobby .queue-title{margin-top:14px}
 .lobby-row{display:grid;grid-template-columns:44px 1fr;align-items:center;gap:10px;margin:0 0 9px;font-size:12px;color:#9eafa5}
 .lobby-row input[type=text]{width:100%;min-height:32px;padding:5px 9px;border:1px solid #9fc6b355;border-radius:5px;background:#07100fcc;color:#f4f1df;font:550 14px system-ui,sans-serif}

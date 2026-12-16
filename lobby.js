@@ -164,6 +164,7 @@ export function replayRow(doc,entry){const row=doc.createElement('li'),words=doc
 
 const TEMPLATE=`
 <aside class="lobby" id="lobby" aria-label="Lobby" hidden>
+ <div class="lobby-top"><p class="eyebrow" id="lobby-top-title"></p><button class="lobby-more" id="lobby-more" type="button" aria-expanded="false" aria-controls="lobby">More</button></div>
  <section class="lobby-games" id="lobby-games" aria-label="Games" hidden>
   <p class="eyebrow">Games</p>
   <ol class="lobby-game-list" id="lobby-game-list"></ol>
@@ -191,6 +192,7 @@ const TEMPLATE=`
  <p class="hint" id="lobby-hint">ENTER chat · V talk · move the mouse to look around</p>
  <p class="lobby-legal"><a href="?play">Play alone</a> · GPL-3.0-only · <a href="THIRD_PARTY_LICENSES.html" target="_blank" rel="noopener">Licences and source</a></p>
 </aside>
+<div class="lobby-scrim" id="lobby-scrim" hidden></div>
 <section class="chat" id="chat" aria-label="Chat" hidden>
  <div class="chat-voices" id="chat-voices"></div>
  <div class="chat-log" id="chat-log" role="log" aria-live="polite"></div>
@@ -251,6 +253,17 @@ export function start(server){
  gameName.addEventListener('keyup',event=>event.stopPropagation());
  gameList.addEventListener('click',event=>{const b=event.target.closest('button[data-game]');if(b&&!b.disabled){send({type:'game',action:'join',id:Number(b.dataset.game)});canvas.focus()}});
  let lastGames='',room=null;
+ // ----- On a touch screen (touch.css) the panel is folded to what is done now: in the fridge the games and the row that
+ // starts one, in a game the team, Ready and the way back. More opens the whole of it as a sheet over the game, with the
+ // controls put away under it; Done, a tap beside it, the panel going away (a round starting) or another place (the fridge
+ // or a game) folds it again.
+ const more=$('lobby-more'),scrim=$('lobby-scrim'),topTitle=$('lobby-top-title');let wasHall=null;
+ const sheet=open=>{open=!!open&&!panel.hidden;if(panel.classList.contains('sheet')===open)return;
+  panel.classList.toggle('sheet',open);document.documentElement.classList.toggle('lobby-sheet-open',open);scrim.hidden=!open;
+  more.textContent=open?'Done':'More';more.setAttribute('aria-expanded',String(open));panel.scrollTop=0;
+  if(!open&&document.activeElement instanceof HTMLElement&&panel.contains(document.activeElement))document.activeElement.blur();
+  dispatchEvent(new CustomEvent('hotdog:lobby-sheet',{detail:open}))};
+ more.addEventListener('click',()=>sheet(!panel.classList.contains('sheet')));scrim.addEventListener('click',()=>sheet(false));
  // ----- Replays: the server's recorded matches, listed when the list is opened (newest first), each watched with ?replay=.
  const replaysBox=$('lobby-replays'),replayList=$('lobby-replay-list');
  replaysBox.addEventListener('toggle',()=>{if(!replaysBox.open)return;replayList.replaceChildren();const wait=document.createElement('li');wait.className='replay-note';wait.textContent='Asking the server…';replayList.append(wait);
@@ -327,7 +340,7 @@ export function start(server){
   const hall=now==='hall';
   title.textContent=!roster?'Waiting for game':hall?'The fridge':now==='opening'?'The fridge opens':m?.waiting?'Round in progress':'Waiting for game';
   step.textContent=notice||header(roster)+(m?.waiting?' · you join the next one':'');
-  panel.hidden=(now!=='lobby'&&!hall)||!roster;
+  panel.hidden=(now!=='lobby'&&!hall)||!roster;if(panel.hidden||hall!==wasHall)sheet(false);wasHall=hall;topTitle.textContent=hall?'Games':'Next round';
   // In the fridge: the games to join and a button to start one, in place of the next game and the ready button; in a game started from it, the way back.
   gamesBox.hidden=!hall;nextGameBox.hidden=hall;readyButton.hidden=hall;leaveButton.hidden=hall||!roster?.room;queueTitle.textContent=hall?'In the fridge':'Ready queue';
   hint.textContent=hall?'WASD walk · click to look, ESC frees the mouse · ENTER chat · V talk':'ENTER chat · V talk · move the mouse to look around';
